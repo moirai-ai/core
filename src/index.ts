@@ -8,6 +8,10 @@ export {
   resolveVars,
   type EnvResolutionOptions,
 } from './config/env.js';
+export { validate } from './validation.js';
+export { parseYaml } from './yaml.js';
+export { parseConfig, parseAgents, parseTools } from './config/parse.js';
+export { parseFlow } from './graph/parse.js';
 export { evaluateCondition, type ConditionContext } from './routing/condition.js';
 export {
   resolveClaudeBinary,

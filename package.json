@@ -53,7 +53,9 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "jsep": "^1.4.0"
+    "jsep": "^1.4.0",
+    "yaml": "^2.9.0",
+    "zod": "^4.4.3"
   },
   "devDependencies": {
     "@commitlint/cli": "^20.5.3",

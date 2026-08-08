@@ -1,82 +1,100 @@
-import { type Effort, type JsonSchema } from './common.js';
+import { z } from 'zod';
 
-/** Discriminates the four node kinds. */
-export type NodeType = 'agent' | 'script' | 'router' | 'userInput';
+import { EffortSchema, JsonSchemaSchema } from './common.js';
 
 /** A post-node approval gate. */
-export interface NodeApproval {
-  required: boolean;
-  message?: string;
+export const NodeApprovalSchema = z.object({
+  required: z.boolean(),
+  message: z.string().optional(),
   /** `stop` halts the run; any other value is an edge id to follow on rejection. */
-  onReject: 'stop' | (string & {});
-}
+  onReject: z.string().default('stop'),
+});
+export type NodeApproval = z.infer<typeof NodeApprovalSchema>;
 
 /** Optional per-node execution limits. */
-export interface NodeGuards {
-  timeoutMs?: number;
-  maxIterations?: number;
-  maxBudgetUsd?: number;
-  maxTurns?: number;
-}
-
-/** Fields shared by every node type. */
-export interface BaseNode {
-  id: string;
-  type: NodeType;
-  name: string;
-  description?: string;
-  /** JSON Schema for the node's structured output; the inter-node contract. */
-  outputSchema: JsonSchema;
-  approval?: NodeApproval;
-  guards?: NodeGuards;
-}
+export const NodeGuardsSchema = z.object({
+  timeoutMs: z.number().optional(),
+  maxIterations: z.number().optional(),
+  maxBudgetUsd: z.number().optional(),
+  maxTurns: z.number().optional(),
+});
+export type NodeGuards = z.infer<typeof NodeGuardsSchema>;
 
 /** How a node's system prompt is applied. */
-export interface SystemPrompt {
-  mode: 'append' | 'replace';
-  text: string;
-}
+export const SystemPromptSchema = z.object({
+  mode: z.enum(['append', 'replace']),
+  text: z.string(),
+});
+export type SystemPrompt = z.infer<typeof SystemPromptSchema>;
+
+/** Fields shared by every node type. */
+const baseNodeShape = {
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  /** JSON Schema for the node's structured output; the inter-node contract. */
+  outputSchema: JsonSchemaSchema,
+  approval: NodeApprovalSchema.optional(),
+  guards: NodeGuardsSchema.optional(),
+};
 
 /** An LLM-backed node executed through the agent's CLI. */
-export interface AgentNode extends BaseNode {
-  type: 'agent';
-  agent: string;
-  model?: string;
-  effort?: Effort;
-  thinking?: boolean;
-  systemPrompt?: SystemPrompt;
+export const AgentNodeSchema = z.object({
+  ...baseNodeShape,
+  type: z.literal('agent'),
+  agent: z.string(),
+  model: z.string().optional(),
+  effort: EffortSchema.optional(),
+  thinking: z.boolean().optional(),
+  systemPrompt: SystemPromptSchema.optional(),
   /** Ids of tools to attach; must be a subset of the agent's available tools. */
-  tools?: string[];
-  prompt: string;
-  session?: 'fresh' | 'resume';
-  interaction?: { clarify?: boolean };
-}
+  tools: z.array(z.string()).optional(),
+  prompt: z.string(),
+  session: z.enum(['fresh', 'resume']).optional(),
+  interaction: z.object({ clarify: z.boolean().optional() }).optional(),
+});
+export type AgentNode = z.infer<typeof AgentNodeSchema>;
 
 /** A deterministic node that runs an external script (no LLM). */
-export interface ScriptNode extends BaseNode {
-  type: 'script';
-  command: string;
-  args?: string[];
-  cwd?: string;
+export const ScriptNodeSchema = z.object({
+  ...baseNodeShape,
+  type: z.literal('script'),
+  command: z.string(),
+  args: z.array(z.string()).optional(),
+  cwd: z.string().optional(),
   /** Templated value serialized to the script's stdin as JSON. */
-  input?: string;
-}
+  input: z.string().optional(),
+});
+export type ScriptNode = z.infer<typeof ScriptNodeSchema>;
 
 /** An LLM-backed node that chooses the next node(s) to run. */
-export interface RouterNode extends BaseNode {
-  type: 'router';
-  agent: string;
-  prompt: string;
+export const RouterNodeSchema = z.object({
+  ...baseNodeShape,
+  type: z.literal('router'),
+  agent: z.string(),
+  prompt: z.string(),
   /** Candidate successor node ids the router may choose from. */
-  candidates: string[];
-}
+  candidates: z.array(z.string()),
+});
+export type RouterNode = z.infer<typeof RouterNodeSchema>;
 
 /** A node that collects input directly from the user. */
-export interface UserInputNode extends BaseNode {
-  type: 'userInput';
-  prompt: string;
-  options?: string[];
-  allowFreeform?: boolean;
-}
+export const UserInputNodeSchema = z.object({
+  ...baseNodeShape,
+  type: z.literal('userInput'),
+  prompt: z.string(),
+  options: z.array(z.string()).optional(),
+  allowFreeform: z.boolean().optional(),
+});
+export type UserInputNode = z.infer<typeof UserInputNodeSchema>;
 
-export type FlowNode = AgentNode | ScriptNode | RouterNode | UserInputNode;
+export const FlowNodeSchema = z.discriminatedUnion('type', [
+  AgentNodeSchema,
+  ScriptNodeSchema,
+  RouterNodeSchema,
+  UserInputNodeSchema,
+]);
+export type FlowNode = z.infer<typeof FlowNodeSchema>;
+
+/** Discriminates the four node kinds. */
+export type NodeType = FlowNode['type'];

@@ -1,23 +1,27 @@
-import { type Effort } from './common.js';
+import { z } from 'zod';
+
+import { EffortSchema } from './common.js';
 
 /** A single agent definition from `.moirai/agents.yaml`. */
-export interface AgentDefinition {
+export const AgentDefinitionSchema = z.object({
   /** Referenced by agent and router nodes. */
-  id: string;
+  id: z.string(),
   /** The runtime adapter. Only the Claude CLI adapter exists for now. */
-  adapter: 'claude-cli';
+  adapter: z.literal('claude-cli'),
   /** Per-agent override of the resolved binary path. */
-  binPath: string | null;
-  defaults: {
-    model: string;
-    effort: Effort;
-  };
+  binPath: z.string().nullable().default(null),
+  defaults: z.object({
+    model: z.string(),
+    effort: EffortSchema,
+  }),
   /** Built-in tools this agent can expose to a node. */
-  builtinTools: string[];
-}
+  builtinTools: z.array(z.string()).default([]),
+});
+export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;
 
 /** The parsed `.moirai/agents.yaml` file. */
-export interface AgentsFile {
-  version: 1;
-  agents: AgentDefinition[];
-}
+export const AgentsFileSchema = z.object({
+  version: z.literal(1),
+  agents: z.array(AgentDefinitionSchema),
+});
+export type AgentsFile = z.infer<typeof AgentsFileSchema>;
