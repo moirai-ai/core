@@ -18,7 +18,7 @@ export const ENV_SOURCE_SCHEMA = z.enum(EnvSource);
 
 /** How environment values are sourced and prioritized. */
 export const ENV_CONFIG_SCHEMA = z
-  .object({
+  .strictObject({
     /** Path to the optional dotenv file. */
     dotenvPath: z.string().default('.moirai/.env'),
     /** Sources in priority order; the earliest source that defines a name wins. */
@@ -35,7 +35,7 @@ export type VarValue = z.infer<typeof VAR_VALUE_SCHEMA>;
 export const CONFIG_SCHEMA = z.strictObject({
   version: z.literal(1),
   claude: z
-    .object({
+    .strictObject({
       /**
        * Explicit path to the `claude` binary. When null, the binary is resolved by
        * autodetecting the newest installed bundle, then falling back to `PATH`.
@@ -45,21 +45,21 @@ export const CONFIG_SCHEMA = z.strictObject({
     })
     .prefault({}),
   defaults: z
-    .object({
+    .strictObject({
       agent: z.string().default(DEFAULT_AGENT_ID),
       model: z.string().default(ClaudeModel.Sonnet),
       effort: EFFORT_SCHEMA.default(Effort.Medium),
     })
     .prefault({}),
   budgets: z
-    .object({
+    .strictObject({
       perNodeUsd: z.number().nullable().default(null),
       perRunUsd: z.number().nullable().default(null),
       wallClockMs: z.number().nullable().default(null),
     })
     .prefault({}),
   resume: z
-    .object({
+    .strictObject({
       enabled: z.boolean().default(true),
     })
     .prefault({}),

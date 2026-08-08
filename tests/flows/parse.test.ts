@@ -114,4 +114,26 @@ nodes:
 `;
     expect(() => parseFlow(yaml, 'flows/f.yaml')).toThrow(/bogus/u);
   });
+
+  it('rejects unknown edge keys', () => {
+    const yaml = `version: 1
+id: f
+name: F
+entry: [a]
+nodes:
+  - id: a
+    type: agent
+    name: A
+    agent: claude
+    prompt: hi
+    outputSchema: { type: object }
+edges:
+  - id: e
+    from: a
+    to: a
+    kind: always
+    bogus: 1
+`;
+    expect(() => parseFlow(yaml, 'flows/f.yaml')).toThrow(/bogus/u);
+  });
 });

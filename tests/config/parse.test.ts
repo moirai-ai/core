@@ -31,6 +31,10 @@ describe('parseConfig', () => {
   it('rejects unknown keys', () => {
     expect(() => parseConfig('version: 1\nunknownKey: true\n')).toThrow(/unknownKey/u);
   });
+
+  it('rejects unknown nested keys', () => {
+    expect(() => parseConfig('version: 1\ndefaults:\n  bogus: 1\n')).toThrow(/bogus/u);
+  });
 });
 
 describe('parseAgents', () => {

@@ -15,7 +15,7 @@ export const TOOL_KIND_SCHEMA = z.enum(ToolKind);
 
 /** An MCP server definition backing a custom tool. */
 export const MCP_SERVER_SPEC_SCHEMA = z
-  .object({
+  .strictObject({
     /** Server name; contributes the `mcp__<name>__<tool>` call name. */
     name: z.string(),
     transport: MCP_TRANSPORT_SCHEMA,

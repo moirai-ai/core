@@ -135,7 +135,7 @@ export type FlowNode = z.infer<typeof FLOW_NODE_SCHEMA>;
 
 /** A connection between two nodes. */
 export const EDGE_SCHEMA = z
-  .object({
+  .strictObject({
     id: z.string(),
     from: z.string(),
     to: z.string(),
@@ -157,7 +157,7 @@ export type Edge = z.infer<typeof EDGE_SCHEMA>;
 
 /** Flow-wide settings. */
 export const FLOW_SETTINGS_SCHEMA = z
-  .object({
+  .strictObject({
     /** Global loop guard shared by all nodes unless overridden per node. */
     maxIterations: z.number().default(25),
     budgetUsd: z.number().nullable().optional(),
