@@ -8,7 +8,7 @@ export enum Effort {
   XHigh = 'xhigh',
   Max = 'max',
 }
-export const EffortSchema = z.enum(Effort);
+export const EFFORT_SCHEMA = z.enum(Effort);
 
 /** Permission mode, mapped to the `claude --permission-mode` flag. */
 export enum PermissionMode {
@@ -19,13 +19,13 @@ export enum PermissionMode {
   DontAsk = 'dontAsk',
   BypassPermissions = 'bypassPermissions',
 }
-export const PermissionModeSchema = z.enum(PermissionMode);
+export const PERMISSION_MODE_SCHEMA = z.enum(PermissionMode);
 
 /** The runtime adapter an agent routes to. */
 export enum Adapter {
   ClaudeCli = 'claude-cli',
 }
-export const AdapterSchema = z.enum(Adapter);
+export const ADAPTER_SCHEMA = z.enum(Adapter);
 
 /** Model aliases accepted by the Claude CLI `--model` flag. */
 export enum ClaudeModel {
@@ -56,25 +56,25 @@ export const ADAPTER_CAPABILITIES = {
 export const DEFAULT_AGENT_ID = 'claude';
 
 /** A single agent definition from `.moirai/agents.yaml`. */
-export const AgentDefinitionSchema = z.strictObject({
+export const AGENT_DEFINITION_SCHEMA = z.strictObject({
   /** Referenced by agent and router nodes. */
   id: z.string(),
   /** The runtime adapter. Only the Claude CLI adapter exists for now. */
-  adapter: AdapterSchema,
+  adapter: ADAPTER_SCHEMA,
   /** Per-agent override of the resolved binary path. */
   binPath: z.string().nullable().default(null),
   defaults: z.strictObject({
     model: z.string(),
-    effort: EffortSchema,
+    effort: EFFORT_SCHEMA,
   }),
   /** Built-in tools this agent can expose to a node. */
   builtinTools: z.array(z.string()).default([]),
 });
-export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;
+export type AgentDefinition = z.infer<typeof AGENT_DEFINITION_SCHEMA>;
 
 /** The parsed `.moirai/agents.yaml` file. */
-export const AgentsFileSchema = z.strictObject({
+export const AGENTS_FILE_SCHEMA = z.strictObject({
   version: z.literal(1),
-  agents: z.array(AgentDefinitionSchema),
+  agents: z.array(AGENT_DEFINITION_SCHEMA),
 });
-export type AgentsFile = z.infer<typeof AgentsFileSchema>;
+export type AgentsFile = z.infer<typeof AGENTS_FILE_SCHEMA>;

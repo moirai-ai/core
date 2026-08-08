@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-import { EffortSchema } from '../agents/model.js';
+import { EFFORT_SCHEMA } from '../agents/model.js';
 
 /** A JSON Schema document, kept structurally loose at the type level. */
 export type JsonSchema = Record<string, unknown>;
 
 /** A JSON-Schema-shaped value (structure validated where it is used). */
-export const JsonSchemaSchema = z.record(z.string(), z.unknown());
+export const JSON_SCHEMA_SCHEMA = z.record(z.string(), z.unknown());
 
 /** Discriminates the four node kinds. */
 export enum NodeType {
@@ -40,29 +40,29 @@ export enum ApprovalReject {
 }
 
 /** A post-node approval gate. */
-export const NodeApprovalSchema = z.strictObject({
+export const NODE_APPROVAL_SCHEMA = z.strictObject({
   required: z.boolean(),
   message: z.string().optional(),
   /** `stop` halts the run; any other value is an edge id to follow on rejection. */
   onReject: z.string().default(ApprovalReject.Stop),
 });
-export type NodeApproval = z.infer<typeof NodeApprovalSchema>;
+export type NodeApproval = z.infer<typeof NODE_APPROVAL_SCHEMA>;
 
 /** Optional per-node execution limits. */
-export const NodeGuardsSchema = z.strictObject({
+export const NODE_GUARDS_SCHEMA = z.strictObject({
   timeoutMs: z.number().optional(),
   maxIterations: z.number().optional(),
   maxBudgetUsd: z.number().optional(),
   maxTurns: z.number().optional(),
 });
-export type NodeGuards = z.infer<typeof NodeGuardsSchema>;
+export type NodeGuards = z.infer<typeof NODE_GUARDS_SCHEMA>;
 
 /** How a node's system prompt is applied. */
-export const SystemPromptSchema = z.strictObject({
+export const SYSTEM_PROMPT_SCHEMA = z.strictObject({
   mode: z.enum(SystemPromptMode),
   text: z.string(),
 });
-export type SystemPrompt = z.infer<typeof SystemPromptSchema>;
+export type SystemPrompt = z.infer<typeof SYSTEM_PROMPT_SCHEMA>;
 
 /** Fields shared by every node type. */
 const baseNodeShape = {
@@ -70,30 +70,30 @@ const baseNodeShape = {
   name: z.string(),
   description: z.string().optional(),
   /** JSON Schema for the node's structured output; the inter-node contract. */
-  outputSchema: JsonSchemaSchema,
-  approval: NodeApprovalSchema.optional(),
-  guards: NodeGuardsSchema.optional(),
+  outputSchema: JSON_SCHEMA_SCHEMA,
+  approval: NODE_APPROVAL_SCHEMA.optional(),
+  guards: NODE_GUARDS_SCHEMA.optional(),
 };
 
 /** An LLM-backed node executed through the agent's CLI. */
-export const AgentNodeSchema = z.strictObject({
+export const AGENT_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Agent),
   agent: z.string(),
   model: z.string().optional(),
-  effort: EffortSchema.optional(),
+  effort: EFFORT_SCHEMA.optional(),
   thinking: z.boolean().optional(),
-  systemPrompt: SystemPromptSchema.optional(),
+  systemPrompt: SYSTEM_PROMPT_SCHEMA.optional(),
   /** Ids of tools to attach; must be a subset of the agent's available tools. */
   tools: z.array(z.string()).optional(),
   prompt: z.string(),
   session: z.enum(SessionMode).optional(),
   interaction: z.strictObject({ clarify: z.boolean().optional() }).optional(),
 });
-export type AgentNode = z.infer<typeof AgentNodeSchema>;
+export type AgentNode = z.infer<typeof AGENT_NODE_SCHEMA>;
 
 /** A deterministic node that runs an external script (no LLM). */
-export const ScriptNodeSchema = z.strictObject({
+export const SCRIPT_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Script),
   command: z.string(),
@@ -102,10 +102,10 @@ export const ScriptNodeSchema = z.strictObject({
   /** Templated value serialized to the script's stdin as JSON. */
   input: z.string().optional(),
 });
-export type ScriptNode = z.infer<typeof ScriptNodeSchema>;
+export type ScriptNode = z.infer<typeof SCRIPT_NODE_SCHEMA>;
 
 /** An LLM-backed node that chooses the next node(s) to run. */
-export const RouterNodeSchema = z.strictObject({
+export const ROUTER_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Router),
   agent: z.string(),
@@ -113,28 +113,28 @@ export const RouterNodeSchema = z.strictObject({
   /** Candidate successor node ids the router may choose from. */
   candidates: z.array(z.string()),
 });
-export type RouterNode = z.infer<typeof RouterNodeSchema>;
+export type RouterNode = z.infer<typeof ROUTER_NODE_SCHEMA>;
 
 /** A node that collects input directly from the user. */
-export const UserInputNodeSchema = z.strictObject({
+export const USER_INPUT_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.UserInput),
   prompt: z.string(),
   options: z.array(z.string()).optional(),
   allowFreeform: z.boolean().optional(),
 });
-export type UserInputNode = z.infer<typeof UserInputNodeSchema>;
+export type UserInputNode = z.infer<typeof USER_INPUT_NODE_SCHEMA>;
 
-export const FlowNodeSchema = z.discriminatedUnion('type', [
-  AgentNodeSchema,
-  ScriptNodeSchema,
-  RouterNodeSchema,
-  UserInputNodeSchema,
+export const FLOW_NODE_SCHEMA = z.discriminatedUnion('type', [
+  AGENT_NODE_SCHEMA,
+  SCRIPT_NODE_SCHEMA,
+  ROUTER_NODE_SCHEMA,
+  USER_INPUT_NODE_SCHEMA,
 ]);
-export type FlowNode = z.infer<typeof FlowNodeSchema>;
+export type FlowNode = z.infer<typeof FLOW_NODE_SCHEMA>;
 
 /** A connection between two nodes. */
-export const EdgeSchema = z
+export const EDGE_SCHEMA = z
   .object({
     id: z.string(),
     from: z.string(),
@@ -153,28 +153,28 @@ export const EdgeSchema = z
       });
     }
   });
-export type Edge = z.infer<typeof EdgeSchema>;
+export type Edge = z.infer<typeof EDGE_SCHEMA>;
 
 /** Flow-wide settings. */
-export const FlowSettingsSchema = z
+export const FLOW_SETTINGS_SCHEMA = z
   .object({
     /** Global loop guard shared by all nodes unless overridden per node. */
     maxIterations: z.number().default(25),
     budgetUsd: z.number().nullable().optional(),
   })
   .prefault({});
-export type FlowSettings = z.infer<typeof FlowSettingsSchema>;
+export type FlowSettings = z.infer<typeof FLOW_SETTINGS_SCHEMA>;
 
 /** A workflow graph, read from `.moirai/flows/<flow>.yaml`. */
-export const FlowSchema = z.strictObject({
+export const FLOW_SCHEMA = z.strictObject({
   version: z.literal(1),
   id: z.string(),
   name: z.string(),
   description: z.string().optional(),
   /** One or more start nodes. */
   entry: z.array(z.string()),
-  settings: FlowSettingsSchema,
-  nodes: z.array(FlowNodeSchema),
-  edges: z.array(EdgeSchema).default([]),
+  settings: FLOW_SETTINGS_SCHEMA,
+  nodes: z.array(FLOW_NODE_SCHEMA),
+  edges: z.array(EDGE_SCHEMA).default([]),
 });
-export type Flow = z.infer<typeof FlowSchema>;
+export type Flow = z.infer<typeof FLOW_SCHEMA>;
