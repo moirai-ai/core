@@ -1,6 +1,6 @@
 import { parse as parseYamlDocument } from 'yaml';
 
-import { ValidationError } from './errors/index.js';
+import { ValidationError } from './errors.js';
 
 /** Parse YAML text into a plain value, wrapping syntax errors as {@link ValidationError}. */
 export function parseYaml(content: string, source: string): unknown {

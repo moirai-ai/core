@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { EffortSchema, PermissionModeSchema } from './common.js';
+import { EffortSchema, PermissionModeSchema } from '../agents/model.js';
 
 /** A source of environment values used to resolve `${env:NAME}` references. */
 export const EnvSourceSchema = z.enum(['dotenv', 'process']);

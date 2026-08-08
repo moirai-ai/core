@@ -2,23 +2,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { ClaudeBinaryError } from '../errors/index.js';
-
-/** Injectable dependencies, primarily so resolution is testable without a real filesystem. */
-export interface ResolveClaudeOptions {
-  /** Explicit binary path (from `config.claude.binPath`); takes precedence over autodetection. */
-  binPathOverride?: string | null;
-  homeDir?: string;
-  pathEnv?: string;
-  fileExists?: (path: string) => boolean;
-  listDir?: (path: string) => string[];
-}
-
-/** A resolved `claude` binary and how it was found. */
-export interface ResolvedClaude {
-  path: string;
-  source: 'override' | 'bundle' | 'path';
-}
+import { type ResolveClaudeOptions, type ResolvedClaude } from './model.js';
+import { ClaudeBinaryError } from './errors.js';
 
 /** Bundle install layouts on macOS, each a versioned parent plus a binary suffix. */
 const BUNDLE_LOCATIONS = [

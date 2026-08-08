@@ -1,4 +1,6 @@
-import { type JsonValue } from './common.js';
+/** Any value that can appear in run-state or a node output. */
+export type JsonValue =
+  string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
 /** Lifecycle state of a single node within a run. */
 export type NodeState =
@@ -17,6 +19,13 @@ export interface Usage {
   inputTokens?: number;
   outputTokens?: number;
   [key: string]: number | undefined;
+}
+
+/** Aggregate totals for a finished run. */
+export interface RunTotals {
+  usd: number;
+  ms: number;
+  nodes: number;
 }
 
 /**
@@ -44,10 +53,3 @@ export type MoiraiEvent =
   | { type: 'run.resumed'; reason: string }
   | { type: 'run.finished'; status: 'succeeded' | 'failed' | 'canceled'; totals: RunTotals }
   | { type: 'error'; nodeId?: string; message: string; cause?: string };
-
-/** Aggregate totals for a finished run. */
-export interface RunTotals {
-  usd: number;
-  ms: number;
-  nodes: number;
-}

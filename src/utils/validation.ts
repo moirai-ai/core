@@ -1,6 +1,6 @@
 import { type z } from 'zod';
 
-import { ValidationError } from './errors/index.js';
+import { ValidationError } from './errors.js';
 
 interface Issue {
   path: ReadonlyArray<PropertyKey>;

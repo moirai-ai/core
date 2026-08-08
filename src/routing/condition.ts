@@ -1,15 +1,7 @@
 import jsep from 'jsep';
 
-import { ConditionError } from '../errors/index.js';
-
-/** Run-state made available to an edge condition expression. */
-export interface ConditionContext {
-  outputs: Record<string, unknown>;
-  input?: unknown;
-  answers?: Record<string, unknown>;
-  vars?: Record<string, unknown>;
-  iteration?: number;
-}
+import { type ConditionContext } from './model.js';
+import { ConditionError } from './errors.js';
 
 type ExprNode = { type: string; [key: string]: unknown };
 

@@ -1,5 +1,5 @@
-import { type EnvSource, type VarValue } from '../types/config.js';
-import { ConfigError } from '../errors/index.js';
+import { type EnvSource, type VarValue } from './model.js';
+import { ConfigError } from './errors.js';
 
 /** Inputs for building the environment lookup used to resolve `${env:NAME}`. */
 export interface EnvResolutionOptions {

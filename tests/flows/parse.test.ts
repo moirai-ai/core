@@ -1,5 +1,5 @@
-import { parseFlow } from '../../src/graph/parse.js';
-import { ValidationError } from '../../src/errors/index.js';
+import { parseFlow } from '../../src/flows/parse.js';
+import { ValidationError } from '../../src/utils/errors.js';
 
 const VALID_FLOW = `version: 1
 id: build

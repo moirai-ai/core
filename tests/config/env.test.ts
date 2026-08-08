@@ -1,5 +1,5 @@
 import { parseDotenv, buildEnvLookup, interpolate, resolveVars } from '../../src/config/env.js';
-import { ConfigError } from '../../src/errors/index.js';
+import { ConfigError } from '../../src/config/errors.js';
 
 describe('parseDotenv', () => {
   it('parses assignments, comments, blank lines, export prefix, and quotes', () => {

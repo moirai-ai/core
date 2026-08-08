@@ -1,5 +1,7 @@
-import { parseConfig, parseAgents, parseTools } from '../../src/config/parse.js';
-import { ValidationError } from '../../src/errors/index.js';
+import { parseConfig } from '../../src/config/parse.js';
+import { parseAgents } from '../../src/agents/parse.js';
+import { parseTools } from '../../src/tools/parse.js';
+import { ValidationError } from '../../src/utils/errors.js';
 
 describe('parseConfig', () => {
   it('fills defaults for a minimal config', () => {

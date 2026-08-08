@@ -1,5 +1,5 @@
-import { parseYaml } from '../src/yaml.js';
-import { ValidationError } from '../src/errors/index.js';
+import { parseYaml } from '../../src/utils/yaml.js';
+import { ValidationError } from '../../src/utils/errors.js';
 
 describe('parseYaml', () => {
   it('parses valid YAML into a plain value', () => {

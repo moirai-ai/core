@@ -1,5 +1,6 @@
-import { evaluateCondition, type ConditionContext } from '../../src/routing/condition.js';
-import { ConditionError } from '../../src/errors/index.js';
+import { evaluateCondition } from '../../src/routing/condition.js';
+import { type ConditionContext } from '../../src/routing/model.js';
+import { ConditionError } from '../../src/routing/errors.js';
 
 const context: ConditionContext = {
   outputs: {
