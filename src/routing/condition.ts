@@ -7,6 +7,7 @@ export interface ConditionContext {
   outputs: Record<string, unknown>;
   input?: unknown;
   answers?: Record<string, unknown>;
+  vars?: Record<string, unknown>;
   iteration?: number;
 }
 
@@ -57,6 +58,7 @@ export function evaluateCondition(expression: string, context: ConditionContext)
     outputs: context.outputs,
     input: context.input,
     answers: context.answers,
+    vars: context.vars,
     iteration: context.iteration,
   };
 

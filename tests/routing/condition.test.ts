@@ -36,6 +36,15 @@ describe('evaluateCondition', () => {
     expect(evaluateCondition("input.goal === 'ship'", context)).toBe(true);
   });
 
+  it('reads the vars scope', () => {
+    expect(
+      evaluateCondition("vars.targetBranch === 'main'", {
+        outputs: {},
+        vars: { targetBranch: 'main' },
+      }),
+    ).toBe(true);
+  });
+
   it('treats access through a missing branch as undefined rather than throwing', () => {
     expect(evaluateCondition("outputs.missing.status === 'passed'", context)).toBe(false);
   });
