@@ -1,27 +1,11 @@
 import jsep from 'jsep';
 
-import { type ConditionContext } from './model.js';
+import { BinaryOperator, type ConditionContext, UnaryOperator } from './model.js';
 import { ConditionError } from './errors.js';
 
-const ALLOWED_BINARY = new Set([
-  '===',
-  '!==',
-  '==',
-  '!=',
-  '<',
-  '>',
-  '<=',
-  '>=',
-  '&&',
-  '||',
-  '+',
-  '-',
-  '*',
-  '/',
-  '%',
-]);
+const ALLOWED_BINARY = new Set<string>(Object.values(BinaryOperator));
 
-const ALLOWED_UNARY = new Set(['!', '-', '+']);
+const ALLOWED_UNARY = new Set<string>(Object.values(UnaryOperator));
 
 /**
  * Evaluate a sandboxed edge condition against run-state and coerce the result to
@@ -89,11 +73,11 @@ function evaluate(node: jsep.Expression, scope: Record<string, unknown>, source:
 
     const argument = evaluate(node.argument, scope, source);
 
-    if (node.operator === '!') {
+    if (node.operator === UnaryOperator.Not) {
       return !argument;
     }
 
-    return node.operator === '-' ? -toNumber(argument) : toNumber(argument);
+    return node.operator === UnaryOperator.Negate ? -toNumber(argument) : toNumber(argument);
   }
 
   if (isBinary(node)) {
@@ -103,11 +87,11 @@ function evaluate(node: jsep.Expression, scope: Record<string, unknown>, source:
       );
     }
 
-    if (node.operator === '&&') {
+    if (node.operator === BinaryOperator.And) {
       return evaluate(node.left, scope, source) && evaluate(node.right, scope, source);
     }
 
-    if (node.operator === '||') {
+    if (node.operator === BinaryOperator.Or) {
       return evaluate(node.left, scope, source) || evaluate(node.right, scope, source);
     }
 
@@ -151,34 +135,34 @@ function memberKey(
 
 function applyBinary(operator: string, left: unknown, right: unknown): unknown {
   switch (operator) {
-    case '===':
+    case BinaryOperator.StrictEqual:
       return left === right;
-    case '!==':
+    case BinaryOperator.StrictNotEqual:
       return left !== right;
-    case '==':
+    case BinaryOperator.LooseEqual:
       // eslint-disable-next-line eqeqeq
       return left == right;
-    case '!=':
+    case BinaryOperator.LooseNotEqual:
       // eslint-disable-next-line eqeqeq
       return left != right;
-    case '<':
+    case BinaryOperator.LessThan:
       return compare(left, right) < 0;
-    case '>':
+    case BinaryOperator.GreaterThan:
       return compare(left, right) > 0;
-    case '<=':
+    case BinaryOperator.LessThanOrEqual:
       return compare(left, right) <= 0;
-    case '>=':
+    case BinaryOperator.GreaterThanOrEqual:
       return compare(left, right) >= 0;
-    case '+':
+    case BinaryOperator.Add:
       if (typeof left === 'string' || typeof right === 'string') {
         return String(left) + String(right);
       }
       return toNumber(left) + toNumber(right);
-    case '-':
+    case BinaryOperator.Subtract:
       return toNumber(left) - toNumber(right);
-    case '*':
+    case BinaryOperator.Multiply:
       return toNumber(left) * toNumber(right);
-    case '/':
+    case BinaryOperator.Divide:
       return toNumber(left) / toNumber(right);
     default:
       return toNumber(left) % toNumber(right);
