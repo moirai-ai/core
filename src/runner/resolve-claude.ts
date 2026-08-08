@@ -5,6 +5,14 @@ import { delimiter, join } from 'node:path';
 import { type ResolveClaudeOptions, type ResolvedClaude } from './model.js';
 import { ClaudeBinaryError } from './errors.js';
 
+/** Resolved dependencies shared by the internal resolution helpers. */
+interface ResolveContext {
+  home: string;
+  pathEnv: string;
+  fileExists: (path: string) => boolean;
+  listDir: (path: string) => string[];
+}
+
 /** Bundle install layouts on macOS, each a versioned parent plus a binary suffix. */
 const BUNDLE_LOCATIONS = [
   {
@@ -23,27 +31,29 @@ const BUNDLE_LOCATIONS = [
  * usable is found, or when a configured override does not exist.
  */
 export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): ResolvedClaude {
-  const fileExists = options.fileExists ?? existsSync;
-  const listDir = options.listDir ?? safeListDir;
-  const home = options.homeDir ?? homedir();
-  const pathEnv = options.pathEnv ?? process.env.PATH ?? '';
+  const context: ResolveContext = {
+    home: options.homeDir ?? homedir(),
+    pathEnv: options.pathEnv ?? process.env.PATH ?? '',
+    fileExists: options.fileExists ?? existsSync,
+    listDir: options.listDir ?? safeListDir,
+  };
   const override = options.binPathOverride;
 
   if (override !== undefined && override !== null && override !== '') {
-    if (!fileExists(override)) {
+    if (!context.fileExists(override)) {
       throw new ClaudeBinaryError(`Configured claude binary was not found at: ${override}`);
     }
 
     return { path: override, source: 'override' };
   }
 
-  const bundlePath = resolveFromBundles(home, fileExists, listDir);
+  const bundlePath = resolveFromBundles(context);
 
   if (bundlePath !== null) {
     return { path: bundlePath, source: 'bundle' };
   }
 
-  const pathBinary = resolveFromPath(pathEnv, fileExists);
+  const pathBinary = resolveFromPath(context);
 
   if (pathBinary !== null) {
     return { path: pathBinary, source: 'path' };
@@ -54,14 +64,11 @@ export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): Resolve
   );
 }
 
-function resolveFromBundles(
-  home: string,
-  fileExists: (path: string) => boolean,
-  listDir: (path: string) => string[],
-): string | null {
+function resolveFromBundles(context: ResolveContext): string | null {
   for (const location of BUNDLE_LOCATIONS) {
-    const parent = join(home, location.base);
-    const versions = listDir(parent)
+    const parent = join(context.home, location.base);
+    const versions = context
+      .listDir(parent)
       .map((name) => ({ name, version: parseVersion(name) }))
       .filter((entry): entry is { name: string; version: number[] } => entry.version !== null)
       .sort((a, b) => compareVersions(b.version, a.version));
@@ -69,7 +76,7 @@ function resolveFromBundles(
     for (const entry of versions) {
       const candidate = join(parent, entry.name, location.suffix);
 
-      if (fileExists(candidate)) {
+      if (context.fileExists(candidate)) {
         return candidate;
       }
     }
@@ -78,15 +85,15 @@ function resolveFromBundles(
   return null;
 }
 
-function resolveFromPath(pathEnv: string, fileExists: (path: string) => boolean): string | null {
-  for (const dir of pathEnv.split(delimiter)) {
+function resolveFromPath(context: ResolveContext): string | null {
+  for (const dir of context.pathEnv.split(delimiter)) {
     if (dir === '') {
       continue;
     }
 
     const candidate = join(dir, 'claude');
 
-    if (fileExists(candidate)) {
+    if (context.fileExists(candidate)) {
       return candidate;
     }
   }
