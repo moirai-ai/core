@@ -164,8 +164,10 @@ function applyBinary(operator: string, left: unknown, right: unknown): unknown {
       return toNumber(left) * toNumber(right);
     case BinaryOperator.Divide:
       return toNumber(left) / toNumber(right);
-    default:
+    case BinaryOperator.Modulo:
       return toNumber(left) % toNumber(right);
+    default:
+      throw new ConditionError(`Operator "${operator}" is not allowed in a condition.`);
   }
 }
 

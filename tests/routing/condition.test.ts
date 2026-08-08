@@ -27,8 +27,9 @@ describe('evaluateCondition', () => {
     ).toBe(true);
   });
 
-  it('supports arithmetic and negation', () => {
+  it('supports arithmetic, modulo, and negation', () => {
     expect(evaluateCondition('iteration + 1 === 3', context)).toBe(true);
+    expect(evaluateCondition('iteration % 2 === 0', context)).toBe(true);
     expect(evaluateCondition('!(outputs.verify.score < 5)', context)).toBe(true);
   });
 
