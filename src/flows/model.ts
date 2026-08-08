@@ -40,7 +40,7 @@ export enum ApprovalReject {
 }
 
 /** A post-node approval gate. */
-export const NodeApprovalSchema = z.object({
+export const NodeApprovalSchema = z.strictObject({
   required: z.boolean(),
   message: z.string().optional(),
   /** `stop` halts the run; any other value is an edge id to follow on rejection. */
@@ -49,7 +49,7 @@ export const NodeApprovalSchema = z.object({
 export type NodeApproval = z.infer<typeof NodeApprovalSchema>;
 
 /** Optional per-node execution limits. */
-export const NodeGuardsSchema = z.object({
+export const NodeGuardsSchema = z.strictObject({
   timeoutMs: z.number().optional(),
   maxIterations: z.number().optional(),
   maxBudgetUsd: z.number().optional(),
@@ -58,7 +58,7 @@ export const NodeGuardsSchema = z.object({
 export type NodeGuards = z.infer<typeof NodeGuardsSchema>;
 
 /** How a node's system prompt is applied. */
-export const SystemPromptSchema = z.object({
+export const SystemPromptSchema = z.strictObject({
   mode: z.enum(SystemPromptMode),
   text: z.string(),
 });
@@ -76,7 +76,7 @@ const baseNodeShape = {
 };
 
 /** An LLM-backed node executed through the agent's CLI. */
-export const AgentNodeSchema = z.object({
+export const AgentNodeSchema = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Agent),
   agent: z.string(),
@@ -88,12 +88,12 @@ export const AgentNodeSchema = z.object({
   tools: z.array(z.string()).optional(),
   prompt: z.string(),
   session: z.enum(SessionMode).optional(),
-  interaction: z.object({ clarify: z.boolean().optional() }).optional(),
+  interaction: z.strictObject({ clarify: z.boolean().optional() }).optional(),
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
 
 /** A deterministic node that runs an external script (no LLM). */
-export const ScriptNodeSchema = z.object({
+export const ScriptNodeSchema = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Script),
   command: z.string(),
@@ -105,7 +105,7 @@ export const ScriptNodeSchema = z.object({
 export type ScriptNode = z.infer<typeof ScriptNodeSchema>;
 
 /** An LLM-backed node that chooses the next node(s) to run. */
-export const RouterNodeSchema = z.object({
+export const RouterNodeSchema = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Router),
   agent: z.string(),
@@ -116,7 +116,7 @@ export const RouterNodeSchema = z.object({
 export type RouterNode = z.infer<typeof RouterNodeSchema>;
 
 /** A node that collects input directly from the user. */
-export const UserInputNodeSchema = z.object({
+export const UserInputNodeSchema = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.UserInput),
   prompt: z.string(),
@@ -166,7 +166,7 @@ export const FlowSettingsSchema = z
 export type FlowSettings = z.infer<typeof FlowSettingsSchema>;
 
 /** A workflow graph, read from `.moirai/flows/<flow>.yaml`. */
-export const FlowSchema = z.object({
+export const FlowSchema = z.strictObject({
   version: z.literal(1),
   id: z.string(),
   name: z.string(),

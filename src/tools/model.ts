@@ -46,7 +46,7 @@ export const McpServerSpecSchema = z
 export type McpServerSpec = z.infer<typeof McpServerSpecSchema>;
 
 /** A single tool definition from `.moirai/tools.yaml`. */
-export const ToolDefinitionSchema = z.object({
+export const ToolDefinitionSchema = z.strictObject({
   /** Referenced by a node's `tools` field. */
   id: z.string(),
   kind: ToolKindSchema,
@@ -57,7 +57,7 @@ export const ToolDefinitionSchema = z.object({
 export type ToolDefinition = z.infer<typeof ToolDefinitionSchema>;
 
 /** The parsed `.moirai/tools.yaml` file. */
-export const ToolsFileSchema = z.object({
+export const ToolsFileSchema = z.strictObject({
   version: z.literal(1),
   tools: z.array(ToolDefinitionSchema),
 });

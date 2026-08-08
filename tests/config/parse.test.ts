@@ -27,6 +27,10 @@ describe('parseConfig', () => {
   it('rejects an unsupported version', () => {
     expect(() => parseConfig('version: 2\n')).toThrow(ValidationError);
   });
+
+  it('rejects unknown keys', () => {
+    expect(() => parseConfig('version: 1\nunknownKey: true\n')).toThrow(/unknownKey/u);
+  });
 });
 
 describe('parseAgents', () => {

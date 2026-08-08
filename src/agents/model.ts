@@ -56,14 +56,14 @@ export const ADAPTER_CAPABILITIES = {
 export const DEFAULT_AGENT_ID = 'claude';
 
 /** A single agent definition from `.moirai/agents.yaml`. */
-export const AgentDefinitionSchema = z.object({
+export const AgentDefinitionSchema = z.strictObject({
   /** Referenced by agent and router nodes. */
   id: z.string(),
   /** The runtime adapter. Only the Claude CLI adapter exists for now. */
   adapter: AdapterSchema,
   /** Per-agent override of the resolved binary path. */
   binPath: z.string().nullable().default(null),
-  defaults: z.object({
+  defaults: z.strictObject({
     model: z.string(),
     effort: EffortSchema,
   }),
@@ -73,7 +73,7 @@ export const AgentDefinitionSchema = z.object({
 export type AgentDefinition = z.infer<typeof AgentDefinitionSchema>;
 
 /** The parsed `.moirai/agents.yaml` file. */
-export const AgentsFileSchema = z.object({
+export const AgentsFileSchema = z.strictObject({
   version: z.literal(1),
   agents: z.array(AgentDefinitionSchema),
 });

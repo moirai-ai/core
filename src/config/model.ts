@@ -32,7 +32,7 @@ export const VarValueSchema = z.union([z.string(), z.number(), z.boolean()]);
 export type VarValue = z.infer<typeof VarValueSchema>;
 
 /** Global settings, read from `.moirai/config.yaml`. */
-export const ConfigSchema = z.object({
+export const ConfigSchema = z.strictObject({
   version: z.literal(1),
   claude: z
     .object({
