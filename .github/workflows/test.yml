@@ -1,0 +1,35 @@
+name: Test
+
+on:
+  push:
+    branches: ['main', 'canary']
+  pull_request:
+    branches: ['main', 'canary']
+  workflow_call:
+
+jobs:
+  test:
+    name: Lint, typecheck, test and build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node and Yarn via Volta
+        uses: volta-cli/action@v5
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Lint
+        run: yarn lint --max-warnings=0
+
+      - name: Typecheck
+        run: yarn typecheck
+
+      - name: Run tests
+        run: yarn test
+
+      - name: Build
+        run: yarn build

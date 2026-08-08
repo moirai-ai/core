@@ -1,0 +1,408 @@
+# Moirai — Core Specification (v0)
+
+The engine that drives the `claude` CLI across a graph of nodes. This document is the
+contract shared by `@moirai/core`, `@moirai/cli`, and `@moirai/vscode-extension`.
+
+Human-authored config is **YAML**; machine-written run logs are JSON/JSONL.
+
+---
+
+## 1. Execution model
+
+- A **flow** is a directed graph of **nodes** connected by **edges**. It may contain
+  conditional branches and loops.
+- A **run** (domain name: **thread**) is one execution of a flow, identified by `runId`.
+- Every node produces a **structured output** validated against its `outputSchema`.
+  Outputs are stored in run-state and referenced by downstream nodes and edge conditions.
+- Node contexts are **isolated**: each agent node is a fresh `claude` session by default;
+  data crosses nodes only through run-state (templated into prompts), never via shared
+  conversation context.
+- Parallel branches fan out; joins **wait for all** incoming branches (barrier).
+
+---
+
+## 2. `.moirai/` directory (committed, except `history/`)
+
+```
+.moirai/
+  config.yaml            # global settings (claude path, defaults, budgets)
+  agents.yaml            # agent registry
+  tools.yaml             # tool registry
+  flows/<flow>.yaml      # one file per flow (the graph)
+  history/               # gitignored by default
+    <flowId>/<runId>/
+      events.jsonl       # append-only event log (machine)
+      state.json         # latest checkpoint for resume (machine)
+```
+
+---
+
+## 3. Config files (YAML)
+
+### 3.1 `config.yaml`
+
+```yaml
+version: 1
+claude:
+  # resolution order: binPath -> autodetect newest bundle -> `claude` on PATH
+  binPath: null
+  permissionMode: default # default | acceptEdits | plan | dontAsk | ...
+defaults:
+  agent: claude
+  model: sonnet
+  effort: medium
+budgets:
+  perNodeUsd: null
+  perRunUsd: null
+  wallClockMs: null
+resume:
+  enabled: true # config-gated resumability
+```
+
+### 3.2 `agents.yaml` — agent registry
+
+```yaml
+version: 1
+agents:
+  - id: claude # referenced by agent nodes
+    adapter: claude-cli # the only adapter for now; routes to `claude`
+    binPath: null # per-agent override of the resolved binary
+    defaults:
+      model: sonnet
+      effort: medium
+    builtinTools: [Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch]
+```
+
+### 3.3 `tools.yaml` — custom tool registry (MCP)
+
+```yaml
+version: 1
+tools:
+  - id: execute_sql # referenced by a node's `tools` field
+    kind: mcp
+    compatibleAgents: [claude] # attachment is validated against this
+    server:
+      name: sql # -> tool call name mcp__sql__execute_sql
+      transport: stdio # stdio | http
+      command: node
+      args: [./mcp/sql-server.mjs]
+      env:
+        DB_URL: ${env:DB_URL}
+```
+
+Attaching this tool to a node contributes at runtime:
+
+- `--allowedTools "mcp__sql__execute_sql"`
+- an entry in an assembled `--mcp-config` (only the attached servers) + `--strict-mcp-config`.
+
+### 3.4 `flows/<flow>.yaml` — the graph
+
+```yaml
+version: 1
+id: build-feature
+name: Build feature
+description: Research -> choose -> implement -> test -> review -> verify
+entry: [research] # one or more start nodes
+settings:
+  maxIterations: 25 # global loop guard
+  budgetUsd: null
+nodes: [] # section 4
+edges: [] # section 5
+```
+
+---
+
+## 4. Node model
+
+### Common fields (all node types)
+
+```yaml
+id: review
+type: agent # agent | script | router | userInput
+name: Code review
+description: Reviews the implementation against the plan.
+outputSchema: {} # JSON Schema (as YAML). REQUIRED — inter-node contract
+approval: # optional post-node approval gate
+  required: false
+  message: Approve to continue routing.
+  onReject: stop # stop | <edgeId>
+guards: # optional per-node limits
+  timeoutMs: 600000
+  maxIterations: 3 # per-node loop guard (overrides flow default)
+```
+
+### 4.1 `agent` node
+
+```yaml
+type: agent
+agent: claude # agent registry id -> adapter -> CLI
+model: opus # overrides agent default
+effort: high # low | medium | high | xhigh | max
+thinking: true # injects an extended-thinking trigger
+systemPrompt:
+  mode: append # append | replace
+  text: You are a senior reviewer.
+tools: [execute_sql] # subset of the agent's available tools
+prompt: Review {{outputs.implement.diff}} against {{outputs.plan.spec}}.
+session: fresh # fresh | resume
+interaction:
+  clarify: true # attach the `ask_user` MCP bridge (see section 8.1)
+guards:
+  maxBudgetUsd: 1.0
+  maxTurns: 20
+outputSchema:
+  type: object
+  properties:
+    status: { enum: [passed, failed] }
+    issues: { type: array, items: { type: string } }
+  required: [status]
+```
+
+### 4.2 `script` node (no LLM)
+
+Runs an arbitrary command in any language. Receives input JSON on stdin, must print
+output JSON (validated against `outputSchema`) on stdout.
+
+```yaml
+type: script
+command: python3
+args: [scripts/fetch_metrics.py]
+cwd: .
+input: '{{outputs.research.candidates}}' # serialized to stdin as JSON
+guards: { timeoutMs: 120000 }
+outputSchema:
+  type: object
+  properties: { rows: { type: array } }
+```
+
+### 4.3 `router` node (LLM chooses the path)
+
+An agent node whose output is constrained to a choice among candidate targets. The engine
+routes to the returned node id(s) instead of evaluating edge conditions.
+
+```yaml
+type: router
+agent: claude
+prompt: Given {{outputs.verify.report}}, choose the next step.
+candidates: [research, implement, done]
+outputSchema:
+  type: object
+  properties:
+    next: { type: array, items: { enum: [research, implement, done] } }
+    rationale: { type: string }
+  required: [next]
+```
+
+### 4.4 `userInput` node
+
+Explicitly collects input from the user (choice and/or free-form) and writes it to state.
+
+```yaml
+type: userInput
+prompt: Which solution should we implement?
+options: ['{{outputs.research.candidates}}'] # dynamic or static
+allowFreeform: true
+outputSchema:
+  type: object
+  properties: { choice: { type: string } }
+```
+
+---
+
+## 5. Edges & routing (A: sandboxed JS expression)
+
+```yaml
+- id: review-to-verify
+  from: review
+  to: verify
+  kind: conditional # always | conditional
+  when: outputs.review.status === 'passed'
+  label: passed
+```
+
+- **Edge condition language**: a sandboxed **JS expression** parsed with `jsep` and walked
+  by a custom evaluator over the context `{ outputs, input, answers, iteration }`.
+  Allowed: property access, comparison / logical / arithmetic operators, literals, `in`.
+  Denied: function/method calls, assignment, `this`, any global. No `eval` / `new Function`.
+- **Router nodes** bypass edge conditions: their `next` output selects successors directly.
+- **Named outcomes** (`passed`/`failed`) are just values in a node's `outputSchema`; edges
+  reference them via `when`. No magic strings in the engine.
+- Multiple matching edges from one node => parallel fan-out.
+
+---
+
+## 6. Data flow between nodes (C: `{{ }}` templating)
+
+- After a node succeeds, its validated output is stored at `outputs[nodeId]`.
+- Templating resolves `{{ outputs.<id>.<path> }}`, `{{ input.<path> }}`, `{{ answers.<id> }}`
+  against run-state. Missing refs fail fast at flow-validation time.
+- **Fan-out**: one output may feed many parallel successors (same or different agents).
+- **Fan-in (wait-all)**: a node with multiple incoming edges runs only after all upstream
+  source nodes reach a terminal success state; all their outputs are available in `outputs`.
+
+---
+
+## 7. Node lifecycle (state machine)
+
+```
+pending -> ready -> running -+-> awaitingInput ----(answer)----> running
+                             +-> awaitingApproval -(approve)---> (route) -> succeeded
+                             |                    \(reject)----> onReject
+                             +-> succeeded
+                             +-> failed
+                             +-> canceled
+skipped   (branch not taken)
+```
+
+- `awaitingInput`: agent called `ask_user` -> run pauses -> `run.answer()` -> the answer is
+  returned to the agent as the tool result -> the agent continues (same session).
+- `awaitingApproval`: node has `approval.required` -> pauses after producing output ->
+  `run.approve()` routes onward, `run.reject()` follows `onReject`.
+- Loops: per-node iteration counter; exceeding `maxIterations` -> node `failed`
+  (or a designated overflow edge).
+
+---
+
+## 8. Human-in-the-loop protocols
+
+### 8.1 Clarify — `ask_user` MCP bridge (B: option 2)
+
+When `interaction.clarify` is on, core injects a private MCP server **`moirai-ask`** into
+that node's `--mcp-config` and allows `mcp__moirai__ask_user`. Flow:
+
+1. core spawns `claude`; `claude` spawns the `moirai-ask` stdio server (its own child).
+2. `moirai-ask` receives the socket path via `env: { MOIRAI_IPC: <unix-socket> }` and
+   connects back to core.
+3. The agent calls `ask_user({ prompt, options?, allowFreeform? })` mid-run.
+4. `moirai-ask` forwards it over the IPC socket; core emits `node.question`, sets the node
+   to `awaitingInput`, and blocks the tool call.
+5. On `run.answer(nodeId, value)`, core sends the answer back; `moirai-ask` returns it as
+   the tool result; the agent continues **in the same session** (no `--resume`).
+
+Supports several questions per node naturally (each is one tool round-trip).
+
+### 8.2 Approval — post-node gate (scenario 2)
+
+`node.approval.required` -> core emits `node.approvalRequest` with the node output ->
+waits for `run.approve(nodeId)` or `run.reject(nodeId, { reason })`.
+
+Together these cover the two required scenarios:
+
+1. reason -> ask -> wait -> answer -> continue (8.1)
+2. decide -> approve/reject -> route to next / stop (8.2)
+
+---
+
+## 9. Agent node -> `claude` flag mapping
+
+| Node field                     | CLI                                                                                          |
+| ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `agent`                        | selects adapter -> resolves the `claude` binary                                              |
+| `model`                        | `--model <model>`                                                                            |
+| `effort`                       | `--effort <level>`                                                                           |
+| `thinking: true`               | inject an extended-thinking trigger into the prompt                                          |
+| `systemPrompt {mode: append}`  | `--append-system-prompt <text>`                                                              |
+| `systemPrompt {mode: replace}` | `--system-prompt <text>`                                                                     |
+| `tools[]` (builtin)            | `--allowedTools "Read,Bash(...),..."`                                                        |
+| `tools[]` (mcp)                | `--allowedTools "mcp__<srv>__<tool>"` + assembled `--mcp-config` + `--strict-mcp-config`     |
+| `interaction.clarify`          | inject `moirai-ask` MCP server + allow `mcp__moirai__ask_user`                               |
+| `guards.maxBudgetUsd`          | `--max-budget-usd <n>`                                                                       |
+| `guards.maxTurns`              | `--max-turns <n>`                                                                            |
+| `outputSchema`                 | `--json-schema '<schema>'` -> read `structured_output`                                       |
+| `session: fresh`               | new session (+ `--no-session-persistence` unless a resume is expected)                       |
+| `session: resume`              | `--resume <sessionId>`                                                                       |
+| always                         | `--output-format stream-json --verbose`, `--permission-mode <mode>`, `--add-dir <workspace>` |
+
+---
+
+## 10. Architecture & transport (D: option 2)
+
+```
+  @moirai/cli  ── imports ──►  @moirai/core  (library)
+                                    ▲
+  @moirai/vscode-extension ──JSON-RPC 2.0 (stdio)──►  moirai-engine  (core's server bin)
+                                    │
+                            spawns `claude` per agent node
+                                    │
+                       claude spawns `moirai-ask` (MCP) ──IPC socket──► core
+```
+
+- `@moirai/core` — the engine library (modules **graph / scheduler / routing / lifecycle /
+  runner / state**) plus two bins:
+  - **`moirai-engine`** — a JSON-RPC 2.0 stdio server (LSP-style, `vscode-jsonrpc`).
+  - **`moirai-ask`** — the private MCP bridge for `ask_user` (section 8.1).
+- `@moirai/cli` — imports core in-process; renders events in the terminal; prompts for
+  answers/approvals.
+- `@moirai/vscode-extension` — JSON-RPC client of `moirai-engine`; renders the canvas and
+  the question/approval panels.
+- Events are always also appended to `events.jsonl`, regardless of transport.
+
+### JSON-RPC surface (engine server)
+
+Requests: `run/create`, `run/start`, `run/answer`, `run/approve`, `run/reject`,
+`run/pause`, `run/resume`, `run/cancel`, `flow/validate`.
+Notifications (server -> client): mirror the event table in section 11.
+
+---
+
+## 11. Event protocol (core -> CLI & extension)
+
+Core exposes a typed async event stream (also serialized to `events.jsonl` and mirrored as
+JSON-RPC notifications). One protocol, two consumers.
+
+| Event                              | Payload                                                                 |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| `run.started`                      | `{ runId, flowId }`                                                     |
+| `node.state`                       | `{ nodeId, state, iteration }`                                          |
+| `node.token`                       | `{ nodeId, text }` (streamed deltas)                                    |
+| `node.toolUse` / `node.toolResult` | `{ nodeId, tool, input/output }`                                        |
+| `node.thinking`                    | `{ nodeId, text }`                                                      |
+| `node.output`                      | `{ nodeId, output }`                                                    |
+| `node.cost`                        | `{ nodeId, usd, usage }`                                                |
+| `node.question`                    | `{ nodeId, prompt, options?, allowFreeform }` -> reply via `run.answer` |
+| `node.approvalRequest`             | `{ nodeId, message, output }` -> reply via `run.approve/reject`         |
+| `run.paused` / `run.resumed`       | `{ reason }`                                                            |
+| `run.finished`                     | `{ status, totals: { usd, ms, nodes } }`                                |
+| `error`                            | `{ nodeId?, message, cause }`                                           |
+
+---
+
+## 12. Public `@moirai/core` API (TypeScript surface)
+
+```ts
+loadConfig(dir: string): MoiraiConfig
+loadFlow(dir: string, flowId: string): Flow
+validateFlow(flow: Flow): ValidationResult
+
+createRun(flow: Flow, opts?: { input?: unknown; runId?: string }): Run
+resumeRun(dir: string, runId: string): Run          // rehydrate from history
+
+interface Run {
+  readonly id: string
+  events(): AsyncIterable<MoiraiEvent>               // or .on(event, cb)
+  answer(nodeId: string, value: unknown): void
+  approve(nodeId: string): void
+  reject(nodeId: string, opts?: { reason?: string }): void
+  pause(): void
+  resume(): void
+  cancel(): void
+  start(): Promise<RunResult>
+}
+```
+
+Internal modules by subsystem: **graph** (model/validation),
+**scheduler** (executor), **routing** (edge conditions + router decisions),
+**lifecycle** (HITL/guards/cancel), **runner** (claude runner + stream-json),
+**state** (run-state + history + resume).
+
+---
+
+## 13. `claude` binary resolution
+
+1. `config.claude.binPath` (explicit override), then
+2. autodetect newest under
+   `~/Library/Application Support/Claude/claude-code/<version>/claude.app/Contents/MacOS/claude`
+   (and `claude-code-vm/<version>/claude`), then
+3. `claude` on `PATH`.
+
+Verified against bundled **2.1.219**; all required flags present.
