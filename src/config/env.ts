@@ -1,4 +1,4 @@
-import { type EnvSource, type VarValue } from './model.js';
+import { EnvSource, type VarValue } from './model.js';
 import { ConfigError } from './errors.js';
 
 /** Inputs for building the environment lookup used to resolve `${env:NAME}`. */
@@ -11,7 +11,7 @@ export interface EnvResolutionOptions {
   precedence?: EnvSource[];
 }
 
-const DEFAULT_PRECEDENCE: EnvSource[] = ['dotenv', 'process'];
+const DEFAULT_PRECEDENCE: EnvSource[] = [EnvSource.Dotenv, EnvSource.Process];
 
 const INTERPOLATION_PATTERN = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/gu;
 
@@ -59,7 +59,7 @@ export function buildEnvLookup(options: EnvResolutionOptions = {}): Record<strin
   const lookup: Record<string, string> = {};
 
   for (const source of precedence) {
-    const entries = source === 'dotenv' ? dotenv : processEnv;
+    const entries = source === EnvSource.Dotenv ? dotenv : processEnv;
 
     for (const [key, value] of Object.entries(entries)) {
       if (value !== undefined && !(key in lookup)) {

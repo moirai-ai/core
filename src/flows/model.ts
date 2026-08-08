@@ -8,12 +8,43 @@ export type JsonSchema = Record<string, unknown>;
 /** A JSON-Schema-shaped value (structure validated where it is used). */
 export const JsonSchemaSchema = z.record(z.string(), z.unknown());
 
+/** Discriminates the four node kinds. */
+export enum NodeType {
+  Agent = 'agent',
+  Script = 'script',
+  Router = 'router',
+  UserInput = 'userInput',
+}
+
+/** How a node's system prompt is applied. */
+export enum SystemPromptMode {
+  Append = 'append',
+  Replace = 'replace',
+}
+
+/** Whether an agent node starts a fresh session or resumes its previous one. */
+export enum SessionMode {
+  Fresh = 'fresh',
+  Resume = 'resume',
+}
+
+/** Whether an edge is always taken or gated by a condition. */
+export enum EdgeKind {
+  Always = 'always',
+  Conditional = 'conditional',
+}
+
+/** The built-in action a rejected approval can take (otherwise an edge id). */
+export enum ApprovalReject {
+  Stop = 'stop',
+}
+
 /** A post-node approval gate. */
 export const NodeApprovalSchema = z.object({
   required: z.boolean(),
   message: z.string().optional(),
   /** `stop` halts the run; any other value is an edge id to follow on rejection. */
-  onReject: z.string().default('stop'),
+  onReject: z.string().default(ApprovalReject.Stop),
 });
 export type NodeApproval = z.infer<typeof NodeApprovalSchema>;
 
@@ -28,7 +59,7 @@ export type NodeGuards = z.infer<typeof NodeGuardsSchema>;
 
 /** How a node's system prompt is applied. */
 export const SystemPromptSchema = z.object({
-  mode: z.enum(['append', 'replace']),
+  mode: z.enum(SystemPromptMode),
   text: z.string(),
 });
 export type SystemPrompt = z.infer<typeof SystemPromptSchema>;
@@ -47,7 +78,7 @@ const baseNodeShape = {
 /** An LLM-backed node executed through the agent's CLI. */
 export const AgentNodeSchema = z.object({
   ...baseNodeShape,
-  type: z.literal('agent'),
+  type: z.literal(NodeType.Agent),
   agent: z.string(),
   model: z.string().optional(),
   effort: EffortSchema.optional(),
@@ -56,7 +87,7 @@ export const AgentNodeSchema = z.object({
   /** Ids of tools to attach; must be a subset of the agent's available tools. */
   tools: z.array(z.string()).optional(),
   prompt: z.string(),
-  session: z.enum(['fresh', 'resume']).optional(),
+  session: z.enum(SessionMode).optional(),
   interaction: z.object({ clarify: z.boolean().optional() }).optional(),
 });
 export type AgentNode = z.infer<typeof AgentNodeSchema>;
@@ -64,7 +95,7 @@ export type AgentNode = z.infer<typeof AgentNodeSchema>;
 /** A deterministic node that runs an external script (no LLM). */
 export const ScriptNodeSchema = z.object({
   ...baseNodeShape,
-  type: z.literal('script'),
+  type: z.literal(NodeType.Script),
   command: z.string(),
   args: z.array(z.string()).optional(),
   cwd: z.string().optional(),
@@ -76,7 +107,7 @@ export type ScriptNode = z.infer<typeof ScriptNodeSchema>;
 /** An LLM-backed node that chooses the next node(s) to run. */
 export const RouterNodeSchema = z.object({
   ...baseNodeShape,
-  type: z.literal('router'),
+  type: z.literal(NodeType.Router),
   agent: z.string(),
   prompt: z.string(),
   /** Candidate successor node ids the router may choose from. */
@@ -87,7 +118,7 @@ export type RouterNode = z.infer<typeof RouterNodeSchema>;
 /** A node that collects input directly from the user. */
 export const UserInputNodeSchema = z.object({
   ...baseNodeShape,
-  type: z.literal('userInput'),
+  type: z.literal(NodeType.UserInput),
   prompt: z.string(),
   options: z.array(z.string()).optional(),
   allowFreeform: z.boolean().optional(),
@@ -102,22 +133,19 @@ export const FlowNodeSchema = z.discriminatedUnion('type', [
 ]);
 export type FlowNode = z.infer<typeof FlowNodeSchema>;
 
-/** Discriminates the four node kinds. */
-export type NodeType = FlowNode['type'];
-
 /** A connection between two nodes. */
 export const EdgeSchema = z
   .object({
     id: z.string(),
     from: z.string(),
     to: z.string(),
-    kind: z.enum(['always', 'conditional']),
+    kind: z.enum(EdgeKind),
     /** Sandboxed JS expression over run-state; required when `kind` is `conditional`. */
     when: z.string().optional(),
     label: z.string().optional(),
   })
   .superRefine((edge, ctx) => {
-    if (edge.kind === 'conditional' && edge.when === undefined) {
+    if (edge.kind === EdgeKind.Conditional && edge.when === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['when'],

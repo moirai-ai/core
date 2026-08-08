@@ -1,8 +1,17 @@
 import { z } from 'zod';
 
 /** Transport used by an MCP tool server. */
-export const McpTransportSchema = z.enum(['stdio', 'http']);
-export type McpTransport = z.infer<typeof McpTransportSchema>;
+export enum McpTransport {
+  Stdio = 'stdio',
+  Http = 'http',
+}
+export const McpTransportSchema = z.enum(McpTransport);
+
+/** The kind of a tool definition. */
+export enum ToolKind {
+  Mcp = 'mcp',
+}
+export const ToolKindSchema = z.enum(ToolKind);
 
 /** An MCP server definition backing a custom tool. */
 export const McpServerSpecSchema = z
@@ -18,7 +27,7 @@ export const McpServerSpecSchema = z
     env: z.record(z.string(), z.string()).optional(),
   })
   .superRefine((server, ctx) => {
-    if (server.transport === 'stdio' && server.command === undefined) {
+    if (server.transport === McpTransport.Stdio && server.command === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['command'],
@@ -26,7 +35,7 @@ export const McpServerSpecSchema = z
       });
     }
 
-    if (server.transport === 'http' && server.url === undefined) {
+    if (server.transport === McpTransport.Http && server.url === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['url'],
@@ -40,7 +49,7 @@ export type McpServerSpec = z.infer<typeof McpServerSpecSchema>;
 export const ToolDefinitionSchema = z.object({
   /** Referenced by a node's `tools` field. */
   id: z.string(),
-  kind: z.literal('mcp'),
+  kind: ToolKindSchema,
   /** Agents this tool may be attached to; validated on attachment. */
   compatibleAgents: z.array(z.string()),
   server: McpServerSpecSchema,

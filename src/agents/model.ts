@@ -1,26 +1,66 @@
 import { z } from 'zod';
 
 /** Reasoning effort level, mapped to the `claude --effort` flag. */
-export const EffortSchema = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
-export type Effort = z.infer<typeof EffortSchema>;
+export enum Effort {
+  Low = 'low',
+  Medium = 'medium',
+  High = 'high',
+  XHigh = 'xhigh',
+  Max = 'max',
+}
+export const EffortSchema = z.enum(Effort);
 
 /** Permission mode, mapped to the `claude --permission-mode` flag. */
-export const PermissionModeSchema = z.enum([
-  'default',
-  'acceptEdits',
-  'plan',
-  'auto',
-  'dontAsk',
-  'bypassPermissions',
-]);
-export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+export enum PermissionMode {
+  Default = 'default',
+  AcceptEdits = 'acceptEdits',
+  Plan = 'plan',
+  Auto = 'auto',
+  DontAsk = 'dontAsk',
+  BypassPermissions = 'bypassPermissions',
+}
+export const PermissionModeSchema = z.enum(PermissionMode);
+
+/** The runtime adapter an agent routes to. */
+export enum Adapter {
+  ClaudeCli = 'claude-cli',
+}
+export const AdapterSchema = z.enum(Adapter);
+
+/** Model aliases accepted by the Claude CLI `--model` flag. */
+export enum ClaudeModel {
+  Best = 'best',
+  Fable = 'fable',
+  Sonnet = 'sonnet',
+  Opus = 'opus',
+  Haiku = 'haiku',
+  SonnetLong = 'sonnet[1m]',
+  OpusLong = 'opus[1m]',
+  OpusPlan = 'opusplan',
+}
+
+/**
+ * Capabilities are adapter-specific: an adapter defines which models, effort
+ * levels, and permission modes its agents may use. An agent selects an adapter and
+ * picks defaults from these; a node overrides within them.
+ */
+export const ADAPTER_CAPABILITIES = {
+  [Adapter.ClaudeCli]: {
+    models: ClaudeModel,
+    efforts: Effort,
+    permissionModes: PermissionMode,
+  },
+} as const;
+
+/** Default agent id shipped in the starter registry; the registry is otherwise user-defined. */
+export const DEFAULT_AGENT_ID = 'claude';
 
 /** A single agent definition from `.moirai/agents.yaml`. */
 export const AgentDefinitionSchema = z.object({
   /** Referenced by agent and router nodes. */
   id: z.string(),
   /** The runtime adapter. Only the Claude CLI adapter exists for now. */
-  adapter: z.literal('claude-cli'),
+  adapter: AdapterSchema,
   /** Per-agent override of the resolved binary path. */
   binPath: z.string().nullable().default(null),
   defaults: z.object({

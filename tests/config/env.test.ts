@@ -1,4 +1,5 @@
 import { parseDotenv, buildEnvLookup, interpolate, resolveVars } from '../../src/config/env.js';
+import { EnvSource } from '../../src/config/model.js';
 import { ConfigError } from '../../src/config/errors.js';
 
 describe('parseDotenv', () => {
@@ -38,7 +39,7 @@ describe('buildEnvLookup', () => {
     const lookup = buildEnvLookup({
       dotenv: { SHARED: 'from-dotenv' },
       processEnv: { SHARED: 'from-process' },
-      precedence: ['process', 'dotenv'],
+      precedence: [EnvSource.Process, EnvSource.Dotenv],
     });
 
     expect(lookup.SHARED).toBe('from-process');
@@ -48,7 +49,7 @@ describe('buildEnvLookup', () => {
     const lookup = buildEnvLookup({
       dotenv: { A: 'dotenv' },
       processEnv: { A: 'process', B: 'process' },
-      precedence: ['dotenv'],
+      precedence: [EnvSource.Dotenv],
     });
 
     expect(lookup).toEqual({ A: 'dotenv' });

@@ -1,10 +1,20 @@
 import { z } from 'zod';
 
-import { EffortSchema, PermissionModeSchema } from '../agents/model.js';
+import {
+  ClaudeModel,
+  DEFAULT_AGENT_ID,
+  Effort,
+  EffortSchema,
+  PermissionMode,
+  PermissionModeSchema,
+} from '../agents/model.js';
 
 /** A source of environment values used to resolve `${env:NAME}` references. */
-export const EnvSourceSchema = z.enum(['dotenv', 'process']);
-export type EnvSource = z.infer<typeof EnvSourceSchema>;
+export enum EnvSource {
+  Dotenv = 'dotenv',
+  Process = 'process',
+}
+export const EnvSourceSchema = z.enum(EnvSource);
 
 /** How environment values are sourced and prioritized. */
 export const EnvConfigSchema = z
@@ -12,7 +22,7 @@ export const EnvConfigSchema = z
     /** Path to the optional dotenv file. */
     dotenvPath: z.string().default('.moirai/.env'),
     /** Sources in priority order; the earliest source that defines a name wins. */
-    precedence: z.array(EnvSourceSchema).default(['dotenv', 'process']),
+    precedence: z.array(EnvSourceSchema).default([EnvSource.Dotenv, EnvSource.Process]),
   })
   .prefault({});
 export type EnvConfig = z.infer<typeof EnvConfigSchema>;
@@ -31,14 +41,14 @@ export const ConfigSchema = z.object({
        * autodetecting the newest installed bundle, then falling back to `PATH`.
        */
       binPath: z.string().nullable().default(null),
-      permissionMode: PermissionModeSchema.default('default'),
+      permissionMode: PermissionModeSchema.default(PermissionMode.Default),
     })
     .prefault({}),
   defaults: z
     .object({
-      agent: z.string().default('claude'),
-      model: z.string().default('sonnet'),
-      effort: EffortSchema.default('medium'),
+      agent: z.string().default(DEFAULT_AGENT_ID),
+      model: z.string().default(ClaudeModel.Sonnet),
+      effort: EffortSchema.default(Effort.Medium),
     })
     .prefault({}),
   budgets: z
