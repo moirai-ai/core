@@ -20,6 +20,7 @@ Internal modules are split by subsystem:
 
 | Module      | Responsibility                                                       |
 | ----------- | -------------------------------------------------------------------- |
+| `config`    | loading `.moirai/` config, env/dotenv resolution, and `vars`         |
 | `graph`     | graph model, node/edge/condition types, schema, parsing & validation |
 | `scheduler` | executor — running nodes, parallel fan-out, wait-all join            |
 | `routing`   | edge-condition evaluation and router decisions                       |

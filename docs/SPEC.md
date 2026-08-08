@@ -25,10 +25,12 @@ Human-authored config is **YAML**; machine-written run logs are JSON/JSONL.
 
 ```
 .moirai/
-  config.yaml            # global settings (claude path, defaults, budgets)
+  config.yaml            # global settings (claude path, defaults, budgets, env, vars)
   agents.yaml            # agent registry
   tools.yaml             # tool registry
   flows/<flow>.yaml      # one file per flow (the graph)
+  .env                   # optional, gitignored — local values for ${env:NAME}
+  .gitignore             # written on init; ignores .env and history/
   history/               # gitignored by default
     <flowId>/<runId>/
       events.jsonl       # append-only event log (machine)
@@ -57,7 +59,22 @@ budgets:
   wallClockMs: null
 resume:
   enabled: true # config-gated resumability
+env:
+  dotenvPath: .moirai/.env # optional; the dotenv file to load
+  precedence: [dotenv, process] # earliest source wins; default = .env overrides the OS env
+vars:
+  projectName: moirai
+  targetBranch: main
+  dbUrl: ${env:DATABASE_URL} # secrets stay out of the committed file
 ```
+
+**Environment & variables.** `vars` are global variables usable in nodes as
+`{{ vars.NAME }}` and in edge conditions as `vars.NAME`. String values may interpolate
+`${env:NAME}` or `${env:NAME:-default}`, resolved at load time against a lookup built from
+the optional `.moirai/.env` file and `process.env` in `env.precedence` order (default:
+`.env` wins, so a committed default can be overridden locally). An unresolved reference
+without a default is a load-time error. `.moirai/.env` is gitignored; prefer passing
+secrets to tool-server `env` rather than into prompts.
 
 ### 3.2 `agents.yaml` — agent registry
 
@@ -234,8 +251,8 @@ outputSchema:
 ## 6. Data flow between nodes (C: `{{ }}` templating)
 
 - After a node succeeds, its validated output is stored at `outputs[nodeId]`.
-- Templating resolves `{{ outputs.<id>.<path> }}`, `{{ input.<path> }}`, `{{ answers.<id> }}`
-  against run-state. Missing refs fail fast at flow-validation time.
+- Templating resolves `{{ outputs.<id>.<path> }}`, `{{ input.<path> }}`, `{{ answers.<id> }}`,
+  and `{{ vars.<name> }}` against run-state. Missing refs fail fast at flow-validation time.
 - **Fan-out**: one output may feed many parallel successors (same or different agents).
 - **Fan-in (wait-all)**: a node with multiple incoming edges runs only after all upstream
   source nodes reach a terminal success state; all their outputs are available in `outputs`.
@@ -327,8 +344,8 @@ Together these cover the two required scenarios:
                        claude spawns `moirai-ask` (MCP) ──IPC socket──► core
 ```
 
-- `@moirai/core` — the engine library (modules **graph / scheduler / routing / lifecycle /
-  runner / state**) plus two bins:
+- `@moirai/core` — the engine library (modules **config / graph / scheduler / routing /
+  lifecycle / runner / state**) plus two bins:
   - **`moirai-engine`** — a JSON-RPC 2.0 stdio server (LSP-style, `vscode-jsonrpc`).
   - **`moirai-ask`** — the private MCP bridge for `ask_user` (section 8.1).
 - `@moirai/cli` — imports core in-process; renders events in the terminal; prompts for
@@ -390,10 +407,10 @@ interface Run {
 }
 ```
 
-Internal modules by subsystem: **graph** (model/validation),
-**scheduler** (executor), **routing** (edge conditions + router decisions),
-**lifecycle** (HITL/guards/cancel), **runner** (claude runner + stream-json),
-**state** (run-state + history + resume).
+Internal modules by subsystem: **config** (config loading + env/vars resolution),
+**graph** (model/validation), **scheduler** (executor),
+**routing** (edge conditions + router decisions), **lifecycle** (HITL/guards/cancel),
+**runner** (claude runner + stream-json), **state** (run-state + history + resume).
 
 ---
 
