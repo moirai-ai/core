@@ -1,4 +1,5 @@
-import { type Adapter } from '../agents/model.js';
+import { type Adapter, type Effort, type PermissionMode } from '../agents/model.js';
+import { type JsonSchema, type SessionMode, type SystemPrompt } from '../flows/model.js';
 
 /** How a resolved binary was located. */
 export enum BinarySource {
@@ -30,6 +31,45 @@ export interface AdapterCapabilities {
   readonly permissionModes: Readonly<Record<string, string>>;
 }
 
+/** Which prior session to resume, if any. */
+export interface SessionRequest {
+  mode: SessionMode;
+  id?: string;
+}
+
+/** Per-node execution limits passed through to the CLI. */
+export interface InvocationGuards {
+  maxBudgetUsd?: number;
+  maxTurns?: number;
+}
+
+/**
+ * A normalized request to run one agent node. The prompt is already templated and the tools
+ * already resolved (built-in names plus `mcp__<server>__<tool>`); the adapter maps whatever
+ * it supports onto its CLI.
+ */
+export interface InvocationRequest {
+  prompt: string;
+  permissionMode: PermissionMode;
+  model?: string;
+  effort?: Effort;
+  thinking?: boolean;
+  systemPrompt?: SystemPrompt;
+  allowedTools?: string[];
+  mcpConfig?: unknown;
+  outputSchema?: JsonSchema;
+  session?: SessionRequest;
+  addDirs?: string[];
+  guards?: InvocationGuards;
+}
+
+/** A concrete CLI invocation: the argument vector, extra env, and stdin. */
+export interface InvocationSpec {
+  argv: string[];
+  env?: Record<string, string>;
+  stdin?: string;
+}
+
 /**
  * Drives one CLI tool. Claude is the first and only implementation for now; new CLIs are
  * added by implementing this contract and registering it. The engine routes a node to its
@@ -40,4 +80,5 @@ export interface CliAdapter {
   readonly id: Adapter;
   readonly capabilities: AdapterCapabilities;
   resolveBinary(options?: ResolveBinaryOptions): ResolvedBinary;
+  buildInvocation(request: InvocationRequest): InvocationSpec;
 }

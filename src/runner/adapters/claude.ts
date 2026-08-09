@@ -3,9 +3,12 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { ADAPTER_CAPABILITIES, Adapter } from '../../agents/model.js';
+import { SessionMode, SystemPromptMode } from '../../flows/model.js';
 import {
   BinarySource,
   type CliAdapter,
+  type InvocationRequest,
+  type InvocationSpec,
   type ResolveBinaryOptions,
   type ResolvedBinary,
 } from '../adapter.js';
@@ -66,11 +69,71 @@ export function resolveClaudeBinary(options: ResolveBinaryOptions = {}): Resolve
   );
 }
 
+/**
+ * Map a normalized invocation request onto `claude` headless flags. The prompt is passed on
+ * stdin (`claude -p` with no positional argument); `thinking` appends an ultrathink trigger.
+ */
+export function buildClaudeInvocation(request: InvocationRequest): InvocationSpec {
+  const argv = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    request.permissionMode,
+  ];
+
+  if (request.model !== undefined) argv.push('--model', request.model);
+
+  if (request.effort !== undefined) argv.push('--effort', request.effort);
+
+  if (request.systemPrompt !== undefined) {
+    const flag =
+      request.systemPrompt.mode === SystemPromptMode.Replace
+        ? '--system-prompt'
+        : '--append-system-prompt';
+    argv.push(flag, request.systemPrompt.text);
+  }
+
+  if (request.allowedTools !== undefined && request.allowedTools.length > 0) {
+    argv.push('--allowedTools', request.allowedTools.join(','));
+  }
+
+  if (request.mcpConfig !== undefined) {
+    argv.push('--mcp-config', JSON.stringify(request.mcpConfig), '--strict-mcp-config');
+  }
+
+  if (request.outputSchema !== undefined) {
+    argv.push('--json-schema', JSON.stringify(request.outputSchema));
+  }
+
+  if (request.guards?.maxBudgetUsd !== undefined) {
+    argv.push('--max-budget-usd', String(request.guards.maxBudgetUsd));
+  }
+
+  if (request.guards?.maxTurns !== undefined) {
+    argv.push('--max-turns', String(request.guards.maxTurns));
+  }
+
+  for (const dir of request.addDirs ?? []) {
+    argv.push('--add-dir', dir);
+  }
+
+  if (request.session?.mode === SessionMode.Resume && request.session.id !== undefined) {
+    argv.push('--resume', request.session.id);
+  }
+
+  const stdin = request.thinking === true ? `${request.prompt}\n\nultrathink` : request.prompt;
+
+  return { argv, stdin };
+}
+
 /** The Claude CLI adapter: routes to `claude` and declares its capabilities. */
 export const claudeAdapter: CliAdapter = {
   id: Adapter.ClaudeCli,
   capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
   resolveBinary: resolveClaudeBinary,
+  buildInvocation: buildClaudeInvocation,
 };
 
 function resolveFromBundles(context: ResolveContext): string | null {
