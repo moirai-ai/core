@@ -1,7 +1,7 @@
 import { type AgentDefinition } from '../agents/model.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
-import { type AgentNode, type NodeGuards } from '../flows/model.js';
+import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
 import { type InvocationGuards, type InvocationRequest } from '../runner/adapter.js';
 import { renderTemplate, type TemplateContext } from '../templating/render.js';
 import { resolveAttachedTools, type ToolDefinition } from '../tools/index.js';
@@ -55,6 +55,41 @@ export function buildInvocationRequest(
   if (attached.mcpConfig !== undefined) request.mcpConfig = attached.mcpConfig;
 
   if (node.session !== undefined) request.session = { mode: node.session };
+
+  const guards = toInvocationGuards(node.guards);
+
+  if (guards !== undefined) request.guards = guards;
+
+  if (context.addDirs !== undefined && context.addDirs.length > 0) {
+    request.addDirs = [...context.addDirs];
+  }
+
+  return request;
+}
+
+/**
+ * Assemble the {@link InvocationRequest} for a router node — an agent invocation whose output is
+ * constrained by the node's `outputSchema` to a choice of successors. Templates the prompt, takes
+ * model and effort from the agent defaults (a router has no per-node overrides or tools), and
+ * carries the permission mode and CLI-enforced guards. Throws on an undefined agent.
+ */
+export function buildRouterInvocationRequest(
+  node: RouterNode,
+  context: InvocationBuildContext,
+): InvocationRequest {
+  const agent = context.agents.get(node.agent);
+
+  if (agent === undefined) {
+    throw new InvocationError(`Node "${node.id}" references undefined agent "${node.agent}".`);
+  }
+
+  const request: InvocationRequest = {
+    prompt: renderTemplate(node.prompt, context.template),
+    permissionMode: context.config.claude.permissionMode,
+    model: agent.defaults.model,
+    effort: agent.defaults.effort,
+    outputSchema: node.outputSchema,
+  };
 
   const guards = toInvocationGuards(node.guards);
 

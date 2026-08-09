@@ -6,10 +6,17 @@ import {
   PermissionMode,
 } from '../../src/agents/model.js';
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
-import { AGENT_NODE_SCHEMA, type AgentNode, SessionMode } from '../../src/flows/model.js';
+import {
+  AGENT_NODE_SCHEMA,
+  type AgentNode,
+  ROUTER_NODE_SCHEMA,
+  type RouterNode,
+  SessionMode,
+} from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
 import {
   buildInvocationRequest,
+  buildRouterInvocationRequest,
   type InvocationBuildContext,
   InvocationError,
 } from '../../src/scheduler/caller.js';
@@ -119,6 +126,51 @@ describe('buildInvocationRequest', () => {
   it('throws when the node references an undefined agent', () => {
     expect(() =>
       buildInvocationRequest(agentNode({ id: 'impl', prompt: 'Go', agent: 'ghost' }), context()),
+    ).toThrow(InvocationError);
+  });
+});
+
+function routerNode(input: Record<string, unknown>): RouterNode {
+  return ROUTER_NODE_SCHEMA.parse({
+    name: 'Router',
+    type: 'router',
+    agent: 'claude',
+    candidates: ['research', 'done'],
+    outputSchema: { type: 'object' },
+    ...input,
+  });
+}
+
+describe('buildRouterInvocationRequest', () => {
+  it('templates the prompt and takes model and effort from the agent defaults', () => {
+    const request = buildRouterInvocationRequest(
+      routerNode({ id: 'route', prompt: 'Pick after {{ outputs.plan.spec }}' }),
+      context(),
+    );
+
+    expect(request.prompt).toBe('Pick after do the thing');
+    expect(request.model).toBe('sonnet');
+    expect(request.effort).toBe(Effort.Medium);
+    expect(request.permissionMode).toBe(PermissionMode.Default);
+    expect(request.outputSchema).toEqual({ type: 'object' });
+    expect(request.allowedTools).toBeUndefined();
+    expect(request.session).toBeUndefined();
+    expect(request.systemPrompt).toBeUndefined();
+  });
+
+  it('carries CLI-enforced guards and workspace directories', () => {
+    const request = buildRouterInvocationRequest(
+      routerNode({ id: 'route', prompt: 'Pick', guards: { maxTurns: 5, timeoutMs: 1000 } }),
+      context({ addDirs: ['/work'] }),
+    );
+
+    expect(request.guards).toEqual({ maxTurns: 5 });
+    expect(request.addDirs).toEqual(['/work']);
+  });
+
+  it('throws when the node references an undefined agent', () => {
+    expect(() =>
+      buildRouterInvocationRequest(routerNode({ id: 'route', prompt: 'Pick', agent: 'ghost' }), context()),
     ).toThrow(InvocationError);
   });
 });
