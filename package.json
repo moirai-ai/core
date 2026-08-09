@@ -38,11 +38,7 @@
     }
   },
   "scripts": {
-    "clean": "rm -rf dist",
-    "build:esm": "swc src -d dist/esm --strip-leading-paths --ignore \"**/*.test.ts,**/*.d.ts\"",
-    "build:cjs": "swc src -d dist/cjs --config module.type=commonjs --strip-leading-paths --ignore \"**/*.test.ts,**/*.d.ts\"",
-    "build:types": "tsc --emitDeclarationOnly --outDir dist/types --declarationDir dist/types",
-    "build": "yarn clean && yarn build:esm && yarn build:cjs && yarn build:types && node scripts/build/finalize.mjs",
+    "build": "node scripts/build/index.mjs",
     "lint": "eslint ./src -c ./eslint.config.mjs",
     "lint:fix": "yarn lint --fix && yarn format:fix",
     "lint:strict": "yarn lint --max-warnings=0 && yarn format",
