@@ -29,6 +29,7 @@ import {
   type InvocationBuildContext,
 } from './caller.js';
 import { buildGraph, type FlowGraph, forwardIncoming, loopBody } from './graph.js';
+import { OutputValidator } from './output.js';
 import { RunState } from './state.js';
 
 /** Thrown for a run that cannot proceed (an unsupported node type or a malformed router output). */
@@ -82,6 +83,7 @@ interface Scheduler {
   readonly running: Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>;
   readonly nexts: Map<string, Promise<TaggedStep>>;
   readonly getAdapter: (id: Adapter) => CliAdapter;
+  readonly validator: OutputValidator;
   totalUsd: number;
   succeededCount: number;
   failed: boolean;
@@ -103,6 +105,7 @@ export async function* execute(context: ExecutionContext): AsyncGenerator<Moirai
     running: new Map(),
     nexts: new Map(),
     getAdapter: context.getAdapter ?? defaultGetAdapter,
+    validator: new OutputValidator(),
     totalUsd: 0,
     succeededCount: 0,
     failed: false,
@@ -346,7 +349,14 @@ async function* runAgent(
 
   if (summary.isError) return { ok: false };
 
-  return { ok: true, output: summary.output ?? null, usd: summary.usd ?? 0 };
+  const output = summary.output ?? null;
+  const errors = scheduler.validator.validate(node.outputSchema, output);
+
+  if (errors.length > 0) {
+    return { ok: false, message: `Node "${node.id}" output failed schema validation: ${errors.join('; ')}` };
+  }
+
+  return { ok: true, output, usd: summary.usd ?? 0 };
 }
 
 /** Run a router node and read its chosen successors out of the structured output. */
