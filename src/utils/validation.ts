@@ -19,9 +19,7 @@ export function validate<Schema extends z.ZodType>(
 ): z.infer<Schema> {
   const result = schema.safeParse(data);
 
-  if (!result.success) {
-    throw new ValidationError(formatIssues(source, result.error.issues));
-  }
+  if (!result.success) throw new ValidationError(formatIssues(source, result.error.issues));
 
   return result.data;
 }

@@ -49,15 +49,11 @@ export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): Resolve
 
   const bundlePath = resolveFromBundles(context);
 
-  if (bundlePath !== null) {
-    return { path: bundlePath, source: 'bundle' };
-  }
+  if (bundlePath !== null) return { path: bundlePath, source: 'bundle' };
 
   const pathBinary = resolveFromPath(context);
 
-  if (pathBinary !== null) {
-    return { path: pathBinary, source: 'path' };
-  }
+  if (pathBinary !== null) return { path: pathBinary, source: 'path' };
 
   throw new ClaudeBinaryError(
     'Could not resolve the claude binary. Set claude.binPath in .moirai/config.yaml, or ensure `claude` is on PATH.',
@@ -76,9 +72,7 @@ function resolveFromBundles(context: ResolveContext): string | null {
     for (const entry of versions) {
       const candidate = join(parent, entry.name, location.suffix);
 
-      if (context.fileExists(candidate)) {
-        return candidate;
-      }
+      if (context.fileExists(candidate)) return candidate;
     }
   }
 
@@ -87,15 +81,11 @@ function resolveFromBundles(context: ResolveContext): string | null {
 
 function resolveFromPath(context: ResolveContext): string | null {
   for (const dir of context.pathEnv.split(delimiter)) {
-    if (dir === '') {
-      continue;
-    }
+    if (dir === '') continue;
 
     const candidate = join(dir, 'claude');
 
-    if (context.fileExists(candidate)) {
-      return candidate;
-    }
+    if (context.fileExists(candidate)) return candidate;
   }
 
   return null;
@@ -105,9 +95,7 @@ function parseVersion(name: string): number[] | null {
   const parts = name.split('.');
   const numbers = parts.map((part) => Number(part));
 
-  if (numbers.some((value) => !Number.isInteger(value))) {
-    return null;
-  }
+  if (numbers.some((value) => !Number.isInteger(value))) return null;
 
   return numbers;
 }
@@ -118,9 +106,7 @@ function compareVersions(left: number[], right: number[]): number {
   for (let index = 0; index < length; index += 1) {
     const difference = (left[index] ?? 0) - (right[index] ?? 0);
 
-    if (difference !== 0) {
-      return difference;
-    }
+    if (difference !== 0) return difference;
   }
 
   return 0;
