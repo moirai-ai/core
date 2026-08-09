@@ -101,7 +101,7 @@ export function resolveVars(
   }
 
   if (context.missingNames.size > 0) {
-    const names = [...context.missingNames].sort().join(', ');
+    const names = [...context.missingNames].toSorted().join(', ');
     throw new ConfigError(
       `Unresolved environment variables: ${names}. Define them in the dotenv file or the process environment, or provide a \${env:NAME:-default}.`,
     );

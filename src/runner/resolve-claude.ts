@@ -67,7 +67,7 @@ function resolveFromBundles(context: ResolveContext): string | null {
       .listDir(parent)
       .map((name) => ({ name, version: parseVersion(name) }))
       .filter((entry): entry is { name: string; version: number[] } => entry.version !== null)
-      .sort((a, b) => compareVersions(b.version, a.version));
+      .toSorted((a, b) => compareVersions(b.version, a.version));
 
     for (const entry of versions) {
       const candidate = join(parent, entry.name, location.suffix);
@@ -103,7 +103,7 @@ function parseVersion(name: string): number[] | null {
 function compareVersions(left: number[], right: number[]): number {
   const length = Math.max(left.length, right.length);
 
-  for (let index = 0; index < length; index += 1) {
+  for (let index = 0; index < length; index++) {
     const difference = (left[index] ?? 0) - (right[index] ?? 0);
 
     if (difference !== 0) return difference;
