@@ -8,6 +8,7 @@ import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
 import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
 import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import { type RunControl } from '../../src/scheduler/control.js';
 import { execute, type ExecutionContext } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
@@ -91,6 +92,10 @@ function routerNode(id: string, candidates: string[]): unknown {
 
 function scriptNode(id: string): unknown {
   return { id, name: id, type: NodeType.Script, command: 'echo', outputSchema: {} };
+}
+
+function decidingControl(approved: boolean, reason?: string): RunControl {
+  return { requestApproval: () => Promise.resolve({ approved, reason }) };
 }
 
 function edge(from: string, to: string): unknown {
@@ -272,5 +277,84 @@ describe('execute', () => {
 
     expect(result.status).toBe(RunStatus.Failed);
     expect(finalStates(events).a).toBe(NodeState.Failed);
+  });
+
+  it('routes onward after an approval gate is approved', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a', { approval: { required: true } }), agentNode('b')],
+        edges: [edge('a', 'b')],
+      }),
+      adapter,
+      { control: decidingControl(true) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(events.some((e) => e.type === EventType.NodeApprovalRequest && e.nodeId === 'a')).toBe(true);
+    expect(
+      events.some((e) => e.type === EventType.NodeStateChanged && e.nodeId === 'a' && e.state === NodeState.AwaitingApproval),
+    ).toBe(true);
+  });
+
+  it('stops the run when an approval gate is rejected with the default onReject', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a', { approval: { required: true } }), agentNode('b')],
+        edges: [edge('a', 'b')],
+      }),
+      adapter,
+      { control: decidingControl(false) },
+    );
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(finalStates(events).a).toBe(NodeState.Succeeded);
+    expect(runningCount(events, 'b')).toBe(0);
+  });
+
+  it('follows the onReject edge when an approval gate is rejected', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [
+          agentNode('a', { approval: { required: true, onReject: 'a-c' } }),
+          agentNode('b'),
+          agentNode('c'),
+        ],
+        edges: [edge('a', 'b'), edge('a', 'c')],
+      }),
+      adapter,
+      { control: decidingControl(false) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({
+      a: NodeState.Succeeded,
+      b: NodeState.Skipped,
+      c: NodeState.Succeeded,
+    });
+  });
+
+  it('fails an approval-gated node when no control channel is provided', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a', { approval: { required: true } })], edges: [] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Failed);
+    expect(finalStates(events).a).toBe(NodeState.Failed);
+    expect(
+      events.some((e) => e.type === EventType.Error && e.message.includes('no run control')),
+    ).toBe(true);
   });
 });

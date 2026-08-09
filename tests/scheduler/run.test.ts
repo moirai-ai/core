@@ -1,0 +1,120 @@
+import {
+  Adapter,
+  ADAPTER_CAPABILITIES,
+  AGENT_DEFINITION_SCHEMA,
+  type AgentDefinition,
+} from '../../src/agents/model.js';
+import { CONFIG_SCHEMA } from '../../src/config/model.js';
+import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
+import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
+import { EventType, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import { type RunResult } from '../../src/scheduler/executor.js';
+import { createRun, type Run } from '../../src/scheduler/run.js';
+
+const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
+  id: 'claude',
+  adapter: Adapter.ClaudeCli,
+  defaults: { model: 'sonnet', effort: 'medium' },
+});
+
+function fakeAdapter(): CliAdapter {
+  return {
+    id: Adapter.ClaudeCli,
+    capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
+    resolveBinary: () => ({ path: 'claude', source: BinarySource.Path }),
+    buildInvocation: () => ({ argv: [] }),
+    // eslint-disable-next-line @typescript-eslint/require-await
+    async *run(): AsyncGenerator<MoiraiEvent, RunSummary> {
+      return { isError: false, usd: 0, output: {} };
+    },
+  };
+}
+
+function agentNode(id: string, extra: Record<string, unknown> = {}): unknown {
+  return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {}, ...extra };
+}
+
+function gatedFlow(): Flow {
+  return FLOW_SCHEMA.parse({
+    version: 1,
+    id: 'f',
+    name: 'F',
+    entry: ['a'],
+    nodes: [agentNode('a', { approval: { required: true } }), agentNode('b')],
+    edges: [{ id: 'a-b', from: 'a', to: 'b', kind: EdgeKind.Always }],
+  });
+}
+
+async function driveRun(
+  react: (run: Run, event: MoiraiEvent) => void,
+): Promise<{ events: MoiraiEvent[]; result: RunResult; run: Run }> {
+  const run = createRun({
+    flow: gatedFlow(),
+    config: CONFIG_SCHEMA.parse({ version: 1 }),
+    agents: new Map([['claude', agentDefinition]]),
+    tools: new Map(),
+    runId: 'run-1',
+    getAdapter: () => fakeAdapter(),
+    now: () => 0,
+  });
+  const events: MoiraiEvent[] = [];
+  const collecting = (async () => {
+    for await (const event of run.events()) {
+      events.push(event);
+      react(run, event);
+    }
+  })();
+  const result = await run.start();
+  await collecting;
+
+  return { events, result, run };
+}
+
+function finalStates(events: MoiraiEvent[]): Record<string, NodeState> {
+  const states: Record<string, NodeState> = {};
+
+  for (const event of events) {
+    if (event.type === EventType.NodeStateChanged) states[event.nodeId] = event.state;
+  }
+
+  return states;
+}
+
+describe('Run', () => {
+  it('exposes the run id and brackets the event stream', async () => {
+    const { events, run } = await driveRun((r, event) => {
+      if (event.type === EventType.NodeApprovalRequest) r.approve(event.nodeId);
+    });
+
+    expect(run.id).toBe('run-1');
+    expect(events[0]?.type).toBe(EventType.RunStarted);
+    expect(events.at(-1)?.type).toBe(EventType.RunFinished);
+  });
+
+  it('routes onward when a gate is approved from an event handler', async () => {
+    const { events, result } = await driveRun((run, event) => {
+      if (event.type === EventType.NodeApprovalRequest) run.approve(event.nodeId);
+    });
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+  });
+
+  it('stops the run when a gate is rejected', async () => {
+    const { events, result } = await driveRun((run, event) => {
+      if (event.type === EventType.NodeApprovalRequest) run.reject(event.nodeId, { reason: 'no' });
+    });
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(finalStates(events).b).toBeUndefined();
+  });
+
+  it('cancels the run when asked at a gate', async () => {
+    const { events, result } = await driveRun((run, event) => {
+      if (event.type === EventType.NodeApprovalRequest) run.cancel();
+    });
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(finalStates(events).b).toBeUndefined();
+  });
+});
