@@ -1,6 +1,20 @@
+import { z } from 'zod';
+
 /** Any value that can appear in run-state or a node output. */
 export type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+/** Validates and narrows an unknown (JSON-parsed) value to {@link JsonValue}. */
+export const JSON_VALUE_SCHEMA: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JSON_VALUE_SCHEMA),
+    z.record(z.string(), JSON_VALUE_SCHEMA),
+  ]),
+);
 
 /** Lifecycle state of a single node within a run. */
 export enum NodeState {
