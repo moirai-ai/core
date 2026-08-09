@@ -233,6 +233,35 @@ describe('execute', () => {
     );
   });
 
+  it('accepts a node whose output matches its schema', async () => {
+    const adapter = fakeAdapter(() => ({ output: { score: 9 } }));
+    const schema = { type: 'object', properties: { score: { type: 'number' } }, required: ['score'] };
+
+    const { result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a', { outputSchema: schema })], edges: [] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(result.outputs.a).toEqual({ score: 9 });
+  });
+
+  it('fails a node whose output violates its schema', async () => {
+    const adapter = fakeAdapter(() => ({ output: { status: 'passed' } }));
+    const schema = { type: 'object', properties: { score: { type: 'number' } }, required: ['score'] };
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a', { outputSchema: schema })], edges: [] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Failed);
+    expect(finalStates(events).a).toBe(NodeState.Failed);
+    expect(
+      events.some((e) => e.type === EventType.Error && e.message.includes('schema validation')),
+    ).toBe(true);
+  });
+
   it('fails the run when an adapter reports an error', async () => {
     const adapter = fakeAdapter(() => ({ isError: true }));
 
