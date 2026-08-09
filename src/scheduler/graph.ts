@@ -54,6 +54,61 @@ export function forwardIncoming(graph: FlowGraph, nodeId: string): readonly Edge
   return incoming.filter((edge) => !graph.backEdgeIds.has(edge.id));
 }
 
+/**
+ * The nodes that make up the loop closed by a back-edge — those on a forward path from the
+ * edge's target (the loop header) to its source. When the back-edge fires, exactly these nodes
+ * are reset for the next iteration. Throws a {@link GraphError} for an id that is not a back-edge.
+ */
+export function loopBody(graph: FlowGraph, backEdgeId: string): ReadonlySet<string> {
+  const backEdge = graph.edges.get(backEdgeId);
+
+  if (backEdge === undefined) throw new GraphError(`Unknown edge id: "${backEdgeId}".`);
+
+  if (!graph.backEdgeIds.has(backEdgeId)) {
+    throw new GraphError(`Edge "${backEdgeId}" is not a loop back-edge.`);
+  }
+
+  const fromHeader = reachable(backEdge.to, graph.outgoing, (edge) => edge.to, graph.backEdgeIds);
+  const toSource = reachable(backEdge.from, graph.incoming, (edge) => edge.from, graph.backEdgeIds);
+  const body = new Set<string>();
+
+  for (const nodeId of fromHeader) {
+    if (toSource.has(nodeId)) body.add(nodeId);
+  }
+
+  return body;
+}
+
+/** Nodes reachable from `start` along forward (non-back) edges, following `nextOf` at each step. */
+function reachable(
+  start: string,
+  adjacency: ReadonlyMap<string, readonly Edge[]>,
+  nextOf: (edge: Edge) => string,
+  backEdgeIds: ReadonlySet<string>,
+): Set<string> {
+  const seen = new Set<string>([start]);
+  const stack = [start];
+
+  while (stack.length > 0) {
+    const nodeId = stack.pop();
+
+    if (nodeId === undefined) continue;
+
+    for (const edge of adjacency.get(nodeId) ?? []) {
+      if (backEdgeIds.has(edge.id)) continue;
+
+      const nextId = nextOf(edge);
+
+      if (!seen.has(nextId)) {
+        seen.add(nextId);
+        stack.push(nextId);
+      }
+    }
+  }
+
+  return seen;
+}
+
 function indexNodes(flow: Flow): Map<string, FlowNode> {
   const nodes = new Map<string, FlowNode>();
 

@@ -1,5 +1,5 @@
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
-import { buildGraph, forwardIncoming, GraphError } from '../../src/scheduler/graph.js';
+import { buildGraph, forwardIncoming, GraphError, loopBody } from '../../src/scheduler/graph.js';
 
 function node(id: string): unknown {
   return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {} };
@@ -80,5 +80,59 @@ describe('buildGraph', () => {
     expect(() =>
       buildGraph(flow({ entry: ['a'], nodes: [node('a'), node('a')], edges: [] })),
     ).toThrow(GraphError);
+  });
+});
+
+describe('loopBody', () => {
+  it('returns the nodes on the forward path from the loop header to the back-edge source', () => {
+    const graph = buildGraph(
+      flow({
+        entry: ['a'],
+        nodes: [node('a'), node('b'), node('c')],
+        edges: [edge('a', 'b'), edge('b', 'c'), edge('c', 'b')],
+      }),
+    );
+
+    expect([...loopBody(graph, 'c-b')].toSorted()).toEqual(['b', 'c']);
+  });
+
+  it('excludes the loop exit branch and everything upstream of the header', () => {
+    const graph = buildGraph(
+      flow({
+        entry: ['a'],
+        nodes: [node('a'), node('b'), node('c'), node('d'), node('e')],
+        edges: [edge('a', 'b'), edge('b', 'c'), edge('c', 'd'), edge('d', 'b'), edge('b', 'e')],
+      }),
+    );
+
+    expect([...loopBody(graph, 'd-b')].toSorted()).toEqual(['b', 'c', 'd']);
+  });
+
+  it('keeps parallel loops that share a header separate', () => {
+    const graph = buildGraph(
+      flow({
+        entry: ['a'],
+        nodes: [node('a'), node('b'), node('c')],
+        edges: [edge('a', 'b'), edge('b', 'a'), edge('a', 'c'), edge('c', 'a')],
+      }),
+    );
+
+    expect([...graph.backEdgeIds].toSorted()).toEqual(['b-a', 'c-a']);
+    expect([...loopBody(graph, 'b-a')].toSorted()).toEqual(['a', 'b']);
+    expect([...loopBody(graph, 'c-a')].toSorted()).toEqual(['a', 'c']);
+  });
+
+  it('returns the single node of a self-loop', () => {
+    const graph = buildGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }));
+
+    expect([...loopBody(graph, 'a-a')]).toEqual(['a']);
+  });
+
+  it('throws for an edge that is not a back-edge', () => {
+    const graph = buildGraph(
+      flow({ entry: ['a'], nodes: [node('a'), node('b')], edges: [edge('a', 'b')] }),
+    );
+
+    expect(() => loopBody(graph, 'a-b')).toThrow(GraphError);
   });
 });
