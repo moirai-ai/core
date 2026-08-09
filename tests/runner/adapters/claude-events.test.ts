@@ -1,16 +1,12 @@
 import { EventType, type MoiraiEvent } from '../../../src/runs/model.js';
-import {
-  mapClaudeStream,
-  type ClaudeStreamSummary,
-} from '../../../src/runner/adapters/claude-events.js';
+import { type RunSummary } from '../../../src/runner/adapter.js';
+import { mapClaudeStream } from '../../../src/runner/adapters/claude-events.js';
 
 async function* toAsync(items: unknown[]): AsyncGenerator<unknown> {
   for (const item of items) yield item;
 }
 
-async function run(
-  lines: unknown[],
-): Promise<{ events: MoiraiEvent[]; summary: ClaudeStreamSummary }> {
+async function run(lines: unknown[]): Promise<{ events: MoiraiEvent[]; summary: RunSummary }> {
   const generator = mapClaudeStream('n1', toAsync(lines));
   const events: MoiraiEvent[] = [];
 

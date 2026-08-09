@@ -1,5 +1,7 @@
 import { type Adapter, type Effort, type PermissionMode } from '../agents/model.js';
 import { type JsonSchema, type SessionMode, type SystemPrompt } from '../flows/model.js';
+import { type JsonValue, type MoiraiEvent, type Usage } from '../runs/model.js';
+import { type Spawner } from './process.js';
 
 /** How a resolved binary was located. */
 export enum BinarySource {
@@ -76,9 +78,31 @@ export interface InvocationSpec {
  * agent's adapter, which resolves the binary and (later) builds the invocation and parses
  * streamed output into events.
  */
+/** The outcome of one adapter run, produced when the event stream ends. */
+export interface RunSummary {
+  sessionId?: string;
+  output?: JsonValue;
+  usd?: number;
+  usage?: Usage;
+  isError: boolean;
+}
+
+/** Options for {@link CliAdapter.run}: binary resolution, an injectable spawner, cancellation. */
+export interface RunOptions {
+  resolve?: ResolveBinaryOptions;
+  spawn?: Spawner;
+  signal?: AbortSignal;
+}
+
 export interface CliAdapter {
   readonly id: Adapter;
   readonly capabilities: AdapterCapabilities;
   resolveBinary(options?: ResolveBinaryOptions): ResolvedBinary;
   buildInvocation(request: InvocationRequest): InvocationSpec;
+  /** Run one node: resolve the binary, spawn it, and stream node events plus a summary. */
+  run(
+    nodeId: string,
+    request: InvocationRequest,
+    options?: RunOptions,
+  ): AsyncGenerator<MoiraiEvent, RunSummary>;
 }
