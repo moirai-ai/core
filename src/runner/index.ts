@@ -1,3 +1,4 @@
-export * from './model.js';
-export * from './resolve-claude.js';
+export * from './adapter.js';
+export * from './registry.js';
+export * from './adapters/claude.js';
 export * from './errors.js';
