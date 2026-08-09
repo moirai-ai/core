@@ -1,0 +1,124 @@
+import {
+  Adapter,
+  AGENT_DEFINITION_SCHEMA,
+  type AgentDefinition,
+  Effort,
+  PermissionMode,
+} from '../../src/agents/model.js';
+import { CONFIG_SCHEMA } from '../../src/config/model.js';
+import { AGENT_NODE_SCHEMA, type AgentNode, SessionMode } from '../../src/flows/model.js';
+import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
+import {
+  buildInvocationRequest,
+  type InvocationBuildContext,
+  InvocationError,
+} from '../../src/scheduler/caller.js';
+
+const agent: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
+  id: 'claude',
+  adapter: Adapter.ClaudeCli,
+  defaults: { model: 'sonnet', effort: Effort.Medium },
+  builtinTools: ['Read', 'Bash'],
+});
+
+const sqlTool: ToolDefinition = {
+  id: 'execute_sql',
+  kind: ToolKind.Mcp,
+  compatibleAgents: ['claude'],
+  server: { name: 'sql', transport: McpTransport.Stdio, command: 'node', args: ['./sql.mjs'] },
+};
+
+function context(overrides: Partial<InvocationBuildContext> = {}): InvocationBuildContext {
+  return {
+    agents: new Map([['claude', agent]]),
+    tools: new Map([[sqlTool.id, sqlTool]]),
+    config: CONFIG_SCHEMA.parse({ version: 1 }),
+    template: {
+      outputs: { plan: { spec: 'do the thing' } },
+      vars: { branch: 'main' },
+      answers: {},
+    },
+    ...overrides,
+  };
+}
+
+function agentNode(input: Record<string, unknown>): AgentNode {
+  return AGENT_NODE_SCHEMA.parse({
+    name: 'Node',
+    type: 'agent',
+    agent: 'claude',
+    outputSchema: { type: 'object' },
+    ...input,
+  });
+}
+
+describe('buildInvocationRequest', () => {
+  it('templates the prompt and falls back to the agent defaults', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Build {{ outputs.plan.spec }} on {{ vars.branch }}' }),
+      context(),
+    );
+
+    expect(request.prompt).toBe('Build do the thing on main');
+    expect(request.model).toBe('sonnet');
+    expect(request.effort).toBe(Effort.Medium);
+    expect(request.permissionMode).toBe(PermissionMode.Default);
+    expect(request.outputSchema).toEqual({ type: 'object' });
+    expect(request.allowedTools).toBeUndefined();
+    expect(request.mcpConfig).toBeUndefined();
+    expect(request.session).toBeUndefined();
+    expect(request.guards).toBeUndefined();
+  });
+
+  it('applies node overrides, tools, session, and CLI-enforced guards', () => {
+    const request = buildInvocationRequest(
+      agentNode({
+        id: 'review',
+        prompt: 'Review it',
+        model: 'opus',
+        effort: Effort.High,
+        thinking: true,
+        systemPrompt: { mode: 'append', text: 'Be strict.' },
+        tools: ['Read', 'execute_sql'],
+        session: SessionMode.Resume,
+        guards: { maxTurns: 20, maxBudgetUsd: 1.5, timeoutMs: 1000 },
+      }),
+      context(),
+    );
+
+    expect(request.model).toBe('opus');
+    expect(request.effort).toBe(Effort.High);
+    expect(request.thinking).toBe(true);
+    expect(request.systemPrompt).toEqual({ mode: 'append', text: 'Be strict.' });
+    expect(request.allowedTools).toEqual(['Read', 'mcp__sql__execute_sql']);
+    expect(request.mcpConfig).toEqual({
+      mcpServers: { sql: { type: McpTransport.Stdio, command: 'node', args: ['./sql.mjs'] } },
+    });
+    expect(request.session).toEqual({ mode: SessionMode.Resume });
+    expect(request.guards).toEqual({ maxTurns: 20, maxBudgetUsd: 1.5 });
+  });
+
+  it('omits guards that only carry non-CLI limits', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go', guards: { timeoutMs: 500, maxIterations: 3 } }),
+      context(),
+    );
+
+    expect(request.guards).toBeUndefined();
+  });
+
+  it('passes workspace directories through as addDirs', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go' }),
+      context({ addDirs: ['/work'] }),
+    );
+
+    expect(request.addDirs).toEqual(['/work']);
+  });
+
+  it('throws when the node references an undefined agent', () => {
+    expect(() =>
+      buildInvocationRequest(agentNode({ id: 'impl', prompt: 'Go', agent: 'ghost' }), context()),
+    ).toThrow(InvocationError);
+  });
+});
