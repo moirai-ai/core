@@ -49,6 +49,7 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "ajv": "^8.20.0",
     "jsep": "^1.4.0",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"
