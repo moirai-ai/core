@@ -1,0 +1,402 @@
+import { type Adapter, type AgentDefinition } from '../agents/model.js';
+import { type MoiraiConfig, type VarValue } from '../config/model.js';
+import { MoiraiError } from '../error.js';
+import {
+  type AgentNode,
+  type Edge,
+  EdgeKind,
+  type Flow,
+  type FlowNode,
+  NodeType,
+  type RouterNode,
+} from '../flows/model.js';
+import { evaluateCondition } from '../routing/condition.js';
+import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
+import { type Spawner } from '../runner/process.js';
+import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
+import {
+  EventType,
+  type JsonValue,
+  type MoiraiEvent,
+  NodeState,
+  RunStatus,
+  type RunTotals,
+} from '../runs/model.js';
+import { type ToolDefinition } from '../tools/model.js';
+import {
+  buildInvocationRequest,
+  buildRouterInvocationRequest,
+  type InvocationBuildContext,
+} from './caller.js';
+import { buildGraph, type FlowGraph, forwardIncoming, loopBody } from './graph.js';
+import { RunState } from './state.js';
+
+/** Thrown for a run that cannot proceed (an unsupported node type or a malformed router output). */
+export class ExecutionError extends MoiraiError {}
+
+/** Everything needed to execute one flow: the graph, registries, run input, and injectable IO. */
+export interface ExecutionContext {
+  flow: Flow;
+  config: MoiraiConfig;
+  agents: ReadonlyMap<string, AgentDefinition>;
+  tools: ReadonlyMap<string, ToolDefinition>;
+  runId: string;
+  input?: JsonValue;
+  vars?: Record<string, VarValue>;
+  addDirs?: readonly string[];
+  getAdapter?: (id: Adapter) => CliAdapter;
+  spawn?: Spawner;
+  signal?: AbortSignal;
+  now?: () => number;
+}
+
+/** The terminal outcome of a run: its status, aggregate totals, and every node's output. */
+export interface RunResult {
+  status: RunStatus;
+  totals: RunTotals;
+  outputs: Record<string, JsonValue>;
+}
+
+/** Whether an edge delivers a run token or a skip token to its target. */
+enum EdgeSignal {
+  Fire = 'fire',
+  Skip = 'skip',
+}
+
+/** The result of running one node: its output (on success) or a reason (on failure). */
+type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
+type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
+
+/** One node's pending event, tagged so the scheduler knows which node a race resolved. */
+interface TaggedStep {
+  nodeId: string;
+  step: IteratorResult<MoiraiEvent, NodeOutcome>;
+}
+
+/** Mutable bookkeeping threaded through the scheduler's helpers for a single run. */
+interface Scheduler {
+  readonly context: ExecutionContext;
+  readonly graph: FlowGraph;
+  readonly state: RunState;
+  readonly signals: Map<string, EdgeSignal>;
+  readonly running: Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>;
+  readonly nexts: Map<string, Promise<TaggedStep>>;
+  readonly getAdapter: (id: Adapter) => CliAdapter;
+  totalUsd: number;
+  succeededCount: number;
+  failed: boolean;
+}
+
+/**
+ * Execute a flow, streaming {@link MoiraiEvent}s and returning a {@link RunResult}. Entry nodes
+ * start immediately; each node's forward incoming edges form a wait-all join, conditional and
+ * router edges select successors, and loop back-edges re-arm their header once all of them signal.
+ * Ready nodes run concurrently, their event streams merged as they arrive.
+ */
+export async function* execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
+  const graph = buildGraph(context.flow);
+  const scheduler: Scheduler = {
+    context,
+    graph,
+    state: new RunState(context.flow, { vars: context.vars, input: context.input }),
+    signals: new Map(),
+    running: new Map(),
+    nexts: new Map(),
+    getAdapter: context.getAdapter ?? defaultGetAdapter,
+    totalUsd: 0,
+    succeededCount: 0,
+    failed: false,
+  };
+  const now = context.now ?? (() => Date.now());
+  const startedAt = now();
+
+  yield { type: EventType.RunStarted, runId: context.runId, flowId: context.flow.id };
+
+  try {
+    for (const entryId of graph.entry) yield* begin(scheduler, entryId);
+
+    while (scheduler.nexts.size > 0) {
+      const { nodeId, step } = await Promise.race(scheduler.nexts.values());
+
+      if (!step.done) {
+        yield step.value;
+        prime(scheduler, nodeId);
+        continue;
+      }
+
+      scheduler.running.delete(nodeId);
+      scheduler.nexts.delete(nodeId);
+      yield* settle(scheduler, nodeId, step.value);
+    }
+  } catch (error) {
+    yield { type: EventType.Error, message: errorMessage(error) };
+    scheduler.failed = true;
+  }
+
+  const status = statusOf(scheduler);
+  const totals: RunTotals = { usd: scheduler.totalUsd, ms: now() - startedAt, nodes: scheduler.succeededCount };
+
+  yield { type: EventType.RunFinished, status, totals };
+
+  return { status, totals, outputs: scheduler.state.templateContext().outputs };
+}
+
+/** Begin running a node: advance its iteration, spawn its generator, and announce `Running`. */
+function* begin(scheduler: Scheduler, nodeId: string): Generator<MoiraiEvent> {
+  scheduler.state.enterIteration(nodeId);
+  scheduler.running.set(nodeId, runNode(scheduler, nodeId));
+  prime(scheduler, nodeId);
+
+  yield scheduler.state.enter(nodeId, NodeState.Running);
+}
+
+/** Schedule the next event of a running node, tagging the result so a race can be attributed. */
+function prime(scheduler: Scheduler, nodeId: string): void {
+  const generator = scheduler.running.get(nodeId);
+
+  if (generator === undefined) return;
+
+  scheduler.nexts.set(
+    nodeId,
+    generator.next().then(
+      (step): TaggedStep => ({ nodeId, step }),
+      (error: unknown): TaggedStep => ({
+        nodeId,
+        step: { done: true, value: { ok: false, message: errorMessage(error) } },
+      }),
+    ),
+  );
+}
+
+/** Handle a finished node: record its result, announce it, and propagate along its edges. */
+function* settle(scheduler: Scheduler, nodeId: string, outcome: NodeOutcome): Generator<MoiraiEvent> {
+  if (!outcome.ok) {
+    if (outcome.message !== undefined) yield { type: EventType.Error, nodeId, message: outcome.message };
+
+    yield scheduler.state.enter(nodeId, NodeState.Failed);
+    scheduler.failed = true;
+    return;
+  }
+
+  scheduler.state.setOutput(nodeId, outcome.output);
+  scheduler.totalUsd += outcome.usd;
+  scheduler.succeededCount++;
+
+  yield scheduler.state.enter(nodeId, NodeState.Succeeded);
+
+  if (scheduler.failed) return;
+
+  const node = scheduler.graph.nodes.get(nodeId);
+
+  if (node === undefined) return;
+
+  yield* signalOutgoing(scheduler, nodeId, (edge) => decideSignal(scheduler, node, edge, outcome));
+}
+
+/** Assign a signal to every outgoing edge, then let each target react to it. */
+function* signalOutgoing(
+  scheduler: Scheduler,
+  sourceId: string,
+  decide: (edge: Edge) => EdgeSignal,
+): Generator<MoiraiEvent> {
+  const edges = scheduler.graph.outgoing.get(sourceId) ?? [];
+
+  for (const edge of edges) scheduler.signals.set(edge.id, decide(edge));
+
+  for (const edge of edges) yield* react(scheduler, edge);
+}
+
+/** Decide whether an outgoing edge fires: router choice, edge condition, or unconditional. */
+function decideSignal(
+  scheduler: Scheduler,
+  node: FlowNode,
+  edge: Edge,
+  outcome: SucceededOutcome,
+): EdgeSignal {
+  if (node.type === NodeType.Router) {
+    return (outcome.routerNext ?? []).includes(edge.to) ? EdgeSignal.Fire : EdgeSignal.Skip;
+  }
+
+  if (edge.kind === EdgeKind.Conditional) {
+    const holds = evaluateCondition(edge.when ?? '', scheduler.state.conditionContext(node.id));
+    return holds ? EdgeSignal.Fire : EdgeSignal.Skip;
+  }
+
+  return EdgeSignal.Fire;
+}
+
+/** Route a freshly signaled edge to a forward-join check or a loop re-arm check. */
+function* react(scheduler: Scheduler, edge: Edge): Generator<MoiraiEvent> {
+  if (scheduler.graph.backEdgeIds.has(edge.id)) {
+    yield* maybeReArm(scheduler, edge.to);
+  } else {
+    yield* maybeBeginForward(scheduler, edge.to);
+  }
+}
+
+/** Start or skip a node once all its forward incoming edges have signaled (the wait-all join). */
+function* maybeBeginForward(scheduler: Scheduler, nodeId: string): Generator<MoiraiEvent> {
+  if (scheduler.failed) return;
+
+  if (scheduler.state.stateOf(nodeId) !== NodeState.Pending) return;
+
+  const incoming = forwardIncoming(scheduler.graph, nodeId);
+
+  if (incoming.length === 0) return;
+
+  if (!incoming.every((edge) => scheduler.signals.has(edge.id))) return;
+
+  const fires = incoming.some((edge) => scheduler.signals.get(edge.id) === EdgeSignal.Fire);
+
+  yield* fires ? begin(scheduler, nodeId) : skip(scheduler, nodeId);
+}
+
+/** Mark a node skipped and propagate a skip token along every outgoing edge. */
+function* skip(scheduler: Scheduler, nodeId: string): Generator<MoiraiEvent> {
+  yield scheduler.state.enter(nodeId, NodeState.Skipped);
+  yield* signalOutgoing(scheduler, nodeId, () => EdgeSignal.Skip);
+}
+
+/** Re-run a loop header once all its back-edges have signaled and at least one fires. */
+function* maybeReArm(scheduler: Scheduler, headerId: string): Generator<MoiraiEvent> {
+  if (scheduler.failed) return;
+
+  const backEdges = (scheduler.graph.incoming.get(headerId) ?? []).filter((edge) =>
+    scheduler.graph.backEdgeIds.has(edge.id),
+  );
+
+  if (!backEdges.every((edge) => scheduler.signals.has(edge.id))) return;
+
+  if (!backEdges.some((edge) => scheduler.signals.get(edge.id) === EdgeSignal.Fire)) return;
+
+  const node = scheduler.graph.nodes.get(headerId);
+
+  if (node === undefined) return;
+
+  const maxIterations = node.guards?.maxIterations ?? scheduler.context.flow.settings.maxIterations;
+
+  if (scheduler.state.iterationOf(headerId) >= maxIterations) {
+    yield {
+      type: EventType.Error,
+      nodeId: headerId,
+      message: `Loop guard: node "${headerId}" exceeded ${maxIterations} iterations.`,
+    };
+    yield scheduler.state.enter(headerId, NodeState.Failed);
+    scheduler.failed = true;
+    return;
+  }
+
+  resetLoop(scheduler, headerId, backEdges);
+  yield* begin(scheduler, headerId);
+}
+
+/** Reset every node and internal edge of the loop(s) closed by `backEdges` for a fresh iteration. */
+function resetLoop(scheduler: Scheduler, headerId: string, backEdges: readonly Edge[]): void {
+  const body = new Set<string>();
+
+  for (const edge of backEdges) {
+    for (const nodeId of loopBody(scheduler.graph, edge.id)) body.add(nodeId);
+  }
+
+  for (const nodeId of body) {
+    if (nodeId !== headerId) scheduler.state.setState(nodeId, NodeState.Pending);
+  }
+
+  for (const edge of scheduler.graph.edges.values()) {
+    if (body.has(edge.from)) scheduler.signals.delete(edge.id);
+  }
+}
+
+/** Run one node through its agent's adapter; unsupported node types are not yet executable. */
+async function* runNode(scheduler: Scheduler, nodeId: string): AsyncGenerator<MoiraiEvent, NodeOutcome> {
+  const node = scheduler.graph.nodes.get(nodeId);
+
+  if (node === undefined) return { ok: false, message: `Unknown node "${nodeId}".` };
+
+  if (node.type === NodeType.Agent) {
+    return yield* runAgent(scheduler, node, buildInvocationRequest(node, buildContext(scheduler)));
+  }
+
+  if (node.type === NodeType.Router) {
+    return yield* runRouter(scheduler, node);
+  }
+
+  throw new ExecutionError(`Node type "${node.type}" is not yet supported by the scheduler.`);
+}
+
+/** Drive an agent or router invocation through its adapter and normalize the run summary. */
+async function* runAgent(
+  scheduler: Scheduler,
+  node: AgentNode | RouterNode,
+  request: InvocationRequest,
+): AsyncGenerator<MoiraiEvent, NodeOutcome> {
+  const agent = scheduler.context.agents.get(node.agent);
+
+  if (agent === undefined) {
+    return { ok: false, message: `Node "${node.id}" references undefined agent "${node.agent}".` };
+  }
+
+  const summary = yield* scheduler.getAdapter(agent.adapter).run(node.id, request, {
+    resolve: { binPathOverride: agent.binPath ?? scheduler.context.config.claude.binPath },
+    spawn: scheduler.context.spawn,
+    signal: scheduler.context.signal,
+  });
+
+  if (summary.sessionId !== undefined) scheduler.state.setSessionId(node.id, summary.sessionId);
+
+  if (summary.isError) return { ok: false };
+
+  return { ok: true, output: summary.output ?? null, usd: summary.usd ?? 0 };
+}
+
+/** Run a router node and read its chosen successors out of the structured output. */
+async function* runRouter(scheduler: Scheduler, node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
+  const outcome = yield* runAgent(scheduler, node, buildRouterInvocationRequest(node, buildContext(scheduler)));
+
+  if (!outcome.ok) return outcome;
+
+  return { ...outcome, routerNext: extractRouterNext(outcome.output, node) };
+}
+
+/** Validate and extract a router's `next` choice: string ids drawn from the node's candidates. */
+function extractRouterNext(output: JsonValue, node: RouterNode): string[] {
+  if (output === null || typeof output !== 'object' || Array.isArray(output)) {
+    throw new ExecutionError(`Router "${node.id}" must output an object with a "next" array.`);
+  }
+
+  const next = output.next;
+
+  if (!Array.isArray(next)) throw new ExecutionError(`Router "${node.id}" output is missing a "next" array.`);
+
+  const targets: string[] = [];
+
+  for (const value of next) {
+    if (typeof value !== 'string' || !node.candidates.includes(value)) {
+      throw new ExecutionError(`Router "${node.id}" chose ${JSON.stringify(value)}, not a candidate.`);
+    }
+
+    targets.push(value);
+  }
+
+  return targets;
+}
+
+function buildContext(scheduler: Scheduler): InvocationBuildContext {
+  return {
+    agents: scheduler.context.agents,
+    tools: scheduler.context.tools,
+    config: scheduler.context.config,
+    template: scheduler.state.templateContext(),
+    addDirs: scheduler.context.addDirs,
+  };
+}
+
+function statusOf(scheduler: Scheduler): RunStatus {
+  if (scheduler.context.signal?.aborted === true) return RunStatus.Canceled;
+
+  return scheduler.failed ? RunStatus.Failed : RunStatus.Succeeded;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

@@ -6,5 +6,7 @@ export * from './tools/index.js';
 export * from './flows/index.js';
 export * from './runs/index.js';
 export * from './routing/index.js';
+export * from './templating/index.js';
+export * from './scheduler/index.js';
 export * from './runner/index.js';
 export * from './utils/index.js';

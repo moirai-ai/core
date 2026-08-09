@@ -1,0 +1,247 @@
+import {
+  Adapter,
+  ADAPTER_CAPABILITIES,
+  AGENT_DEFINITION_SCHEMA,
+  type AgentDefinition,
+} from '../../src/agents/model.js';
+import { CONFIG_SCHEMA } from '../../src/config/model.js';
+import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
+import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
+import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import { execute, type ExecutionContext } from '../../src/scheduler/executor.js';
+
+const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
+  id: 'claude',
+  adapter: Adapter.ClaudeCli,
+  defaults: { model: 'sonnet', effort: 'medium' },
+});
+
+type Reply = (nodeId: string, call: number) => Partial<RunSummary>;
+
+function fakeAdapter(reply: Reply): CliAdapter {
+  const calls = new Map<string, number>();
+
+  return {
+    id: Adapter.ClaudeCli,
+    capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
+    resolveBinary: () => ({ path: 'claude', source: BinarySource.Path }),
+    buildInvocation: () => ({ argv: [] }),
+    async *run(nodeId: string): AsyncGenerator<MoiraiEvent, RunSummary> {
+      const call = (calls.get(nodeId) ?? 0) + 1;
+      calls.set(nodeId, call);
+
+      return { isError: false, usd: 0, output: null, ...reply(nodeId, call) };
+    },
+  };
+}
+
+async function drive(
+  flow: Flow,
+  adapter: CliAdapter,
+  extra: Partial<ExecutionContext> = {},
+): Promise<{ events: MoiraiEvent[]; result: { status: RunStatus; outputs: Record<string, JsonValue> } }> {
+  const context: ExecutionContext = {
+    flow,
+    config: CONFIG_SCHEMA.parse({ version: 1 }),
+    agents: new Map([['claude', agentDefinition]]),
+    tools: new Map(),
+    runId: 'run-1',
+    getAdapter: () => adapter,
+    now: () => 0,
+    ...extra,
+  };
+  const generator = execute(context);
+  const events: MoiraiEvent[] = [];
+
+  let step = await generator.next();
+  while (!step.done) {
+    events.push(step.value);
+    step = await generator.next();
+  }
+
+  return { events, result: step.value };
+}
+
+function finalStates(events: MoiraiEvent[]): Record<string, NodeState> {
+  const states: Record<string, NodeState> = {};
+
+  for (const event of events) {
+    if (event.type === EventType.NodeStateChanged) states[event.nodeId] = event.state;
+  }
+
+  return states;
+}
+
+function runningCount(events: MoiraiEvent[], nodeId: string): number {
+  return events.filter(
+    (event) =>
+      event.type === EventType.NodeStateChanged &&
+      event.nodeId === nodeId &&
+      event.state === NodeState.Running,
+  ).length;
+}
+
+function agentNode(id: string, extra: Record<string, unknown> = {}): unknown {
+  return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {}, ...extra };
+}
+
+function routerNode(id: string, candidates: string[]): unknown {
+  return { id, name: id, type: NodeType.Router, agent: 'claude', prompt: 'p', candidates, outputSchema: {} };
+}
+
+function scriptNode(id: string): unknown {
+  return { id, name: id, type: NodeType.Script, command: 'echo', outputSchema: {} };
+}
+
+function edge(from: string, to: string): unknown {
+  return { id: `${from}-${to}`, from, to, kind: EdgeKind.Always };
+}
+
+function conditionalEdge(from: string, to: string, when: string): unknown {
+  return { id: `${from}-${to}`, from, to, kind: EdgeKind.Conditional, when };
+}
+
+function flow(input: { entry: string[]; nodes: unknown[]; edges: unknown[]; settings?: unknown }): Flow {
+  return FLOW_SCHEMA.parse({ version: 1, id: 'f', name: 'F', ...input });
+}
+
+describe('execute', () => {
+  it('runs a linear flow, recording outputs and totals', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 0.5 }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
+    expect(events[0]).toEqual({ type: EventType.RunStarted, runId: 'run-1', flowId: 'f' });
+    expect(events.at(-1)).toEqual({
+      type: EventType.RunFinished,
+      status: RunStatus.Succeeded,
+      totals: { usd: 1, ms: 0, nodes: 2 },
+    });
+  });
+
+  it('takes only the matching conditional branch and skips the other', async () => {
+    const adapter = fakeAdapter((id) => (id === 'a' ? { output: { status: 'passed' } } : {}));
+
+    const { events } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a'), agentNode('b'), agentNode('c')],
+        edges: [
+          conditionalEdge('a', 'b', "outputs.a.status === 'passed'"),
+          conditionalEdge('a', 'c', "outputs.a.status === 'failed'"),
+        ],
+      }),
+      adapter,
+    );
+
+    expect(finalStates(events)).toEqual({
+      a: NodeState.Succeeded,
+      b: NodeState.Succeeded,
+      c: NodeState.Skipped,
+    });
+  });
+
+  it('joins a parallel fan-out exactly once (wait-all)', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a'), agentNode('b'), agentNode('c'), agentNode('d')],
+        edges: [edge('a', 'b'), edge('a', 'c'), edge('b', 'd'), edge('c', 'd')],
+      }),
+      adapter,
+    );
+
+    expect(finalStates(events).d).toBe(NodeState.Succeeded);
+    expect(runningCount(events, 'd')).toBe(1);
+    expect(result.status).toBe(RunStatus.Succeeded);
+  });
+
+  it('routes to the successors a router chooses and skips the rest', async () => {
+    const adapter = fakeAdapter((id) => (id === 'r' ? { output: { next: ['x'] } } : {}));
+
+    const { events } = await drive(
+      flow({
+        entry: ['r'],
+        nodes: [routerNode('r', ['x', 'y']), agentNode('x'), agentNode('y')],
+        edges: [edge('r', 'x'), edge('r', 'y')],
+      }),
+      adapter,
+    );
+
+    expect(finalStates(events)).toEqual({
+      r: NodeState.Succeeded,
+      x: NodeState.Succeeded,
+      y: NodeState.Skipped,
+    });
+  });
+
+  it('exits a loop when its back-edge condition stops holding', async () => {
+    const adapter = fakeAdapter((_id, call) => ({ output: { n: call } }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['work'],
+        nodes: [agentNode('work')],
+        edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
+      }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'work')).toBe(3);
+    expect(result.outputs.work).toEqual({ n: 3 });
+  });
+
+  it('fails a node that loops past the iteration guard', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a'), agentNode('b')],
+        edges: [edge('a', 'b'), edge('b', 'a')],
+        settings: { maxIterations: 3 },
+      }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Failed);
+    expect(runningCount(events, 'a')).toBe(3);
+    expect(events.some((e) => e.type === EventType.Error && e.message.includes('Loop guard'))).toBe(true);
+  });
+
+  it('fails on a node type the scheduler cannot yet run', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['s'], nodes: [scriptNode('s')], edges: [] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Failed);
+    expect(finalStates(events).s).toBe(NodeState.Failed);
+    expect(events.some((e) => e.type === EventType.Error && e.message.includes('not yet supported'))).toBe(
+      true,
+    );
+  });
+
+  it('fails the run when an adapter reports an error', async () => {
+    const adapter = fakeAdapter(() => ({ isError: true }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+    );
+
+    expect(result.status).toBe(RunStatus.Failed);
+    expect(finalStates(events).a).toBe(NodeState.Failed);
+  });
+});
