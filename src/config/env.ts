@@ -1,5 +1,5 @@
-import { type EnvSource, type VarValue } from '../types/config.js';
-import { ConfigError } from '../errors/index.js';
+import { EnvSource, type VarValue } from './model.js';
+import { ConfigError } from './errors.js';
 
 /** Inputs for building the environment lookup used to resolve `${env:NAME}`. */
 export interface EnvResolutionOptions {
@@ -11,7 +11,7 @@ export interface EnvResolutionOptions {
   precedence?: EnvSource[];
 }
 
-const DEFAULT_PRECEDENCE: EnvSource[] = ['dotenv', 'process'];
+const DEFAULT_PRECEDENCE: EnvSource[] = [EnvSource.Dotenv, EnvSource.Process];
 
 const INTERPOLATION_PATTERN = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/gu;
 
@@ -25,24 +25,18 @@ export function parseDotenv(content: string): Record<string, string> {
   for (const rawLine of content.split(/\r?\n/u)) {
     const line = rawLine.trim();
 
-    if (line === '' || line.startsWith('#')) {
-      continue;
-    }
+    if (line === '' || line.startsWith('#')) continue;
 
     const withoutExport = line.startsWith('export ') ? line.slice('export '.length).trim() : line;
-    const separator = withoutExport.indexOf('=');
+    const separatorIndex = withoutExport.indexOf('=');
 
-    if (separator === -1) {
-      continue;
-    }
+    if (separatorIndex === -1) continue;
 
-    const key = withoutExport.slice(0, separator).trim();
+    const key = withoutExport.slice(0, separatorIndex).trim();
 
-    if (key === '') {
-      continue;
-    }
+    if (key === '') continue;
 
-    result[key] = stripQuotes(withoutExport.slice(separator + 1).trim());
+    result[key] = stripQuotes(withoutExport.slice(separatorIndex + 1).trim());
   }
 
   return result;
@@ -56,40 +50,37 @@ export function buildEnvLookup(options: EnvResolutionOptions = {}): Record<strin
   const dotenv = options.dotenv ?? {};
   const processEnv = options.processEnv ?? {};
   const precedence = options.precedence ?? DEFAULT_PRECEDENCE;
-  const lookup: Record<string, string> = {};
+  const envLookup: Record<string, string> = {};
 
   for (const source of precedence) {
-    const entries = source === 'dotenv' ? dotenv : processEnv;
+    const entries = source === EnvSource.Dotenv ? dotenv : processEnv;
 
     for (const [key, value] of Object.entries(entries)) {
-      if (value !== undefined && !(key in lookup)) {
-        lookup[key] = value;
-      }
+      if (value !== undefined && !(key in envLookup)) envLookup[key] = value;
     }
   }
 
-  return lookup;
+  return envLookup;
+}
+
+/** State threaded through interpolation: the lookup and the collected missing names. */
+export interface InterpolationContext {
+  envLookup: Record<string, string>;
+  missingNames: Set<string>;
 }
 
 /**
  * Replace every `${env:NAME}` / `${env:NAME:-default}` reference in a string. Names
- * missing from the lookup and lacking a default are collected into `missing`.
+ * absent from the lookup and lacking a default are collected into the context's
+ * `missingNames`.
  */
-export function interpolate(
-  value: string,
-  lookup: Record<string, string>,
-  missing: Set<string>,
-): string {
-  return value.replace(INTERPOLATION_PATTERN, (_match, name: string, fallback?: string) => {
-    if (name in lookup) {
-      return lookup[name];
-    }
+export function interpolate(value: string, context: InterpolationContext): string {
+  return value.replaceAll(INTERPOLATION_PATTERN, (_match, name: string, fallback?: string) => {
+    if (name in context.envLookup) return context.envLookup[name];
 
-    if (fallback !== undefined) {
-      return fallback;
-    }
+    if (fallback !== undefined) return fallback;
 
-    missing.add(name);
+    context.missingNames.add(name);
     return '';
   });
 }
@@ -100,17 +91,17 @@ export function interpolate(
  */
 export function resolveVars(
   vars: Record<string, VarValue>,
-  lookup: Record<string, string>,
+  envLookup: Record<string, string>,
 ): Record<string, VarValue> {
-  const missing = new Set<string>();
+  const context: InterpolationContext = { envLookup, missingNames: new Set() };
   const resolved: Record<string, VarValue> = {};
 
   for (const [key, value] of Object.entries(vars)) {
-    resolved[key] = typeof value === 'string' ? interpolate(value, lookup, missing) : value;
+    resolved[key] = typeof value === 'string' ? interpolate(value, context) : value;
   }
 
-  if (missing.size > 0) {
-    const names = [...missing].sort().join(', ');
+  if (context.missingNames.size > 0) {
+    const names = [...context.missingNames].toSorted().join(', ');
     throw new ConfigError(
       `Unresolved environment variables: ${names}. Define them in the dotenv file or the process environment, or provide a \${env:NAME:-default}.`,
     );
@@ -120,16 +111,12 @@ export function resolveVars(
 }
 
 function stripQuotes(value: string): string {
-  if (value.length < 2) {
-    return value;
-  }
+  if (value.length < 2) return value;
 
   const first = value[0];
   const last = value[value.length - 1];
 
-  if ((first === '"' || first === "'") && first === last) {
-    return value.slice(1, -1);
-  }
+  if ((first === '"' || first === "'") && first === last) return value.slice(1, -1);
 
   return value;
 }

@@ -1,5 +1,6 @@
-import { evaluateCondition, type ConditionContext } from '../../src/routing/condition.js';
-import { ConditionError } from '../../src/errors/index.js';
+import { evaluateCondition } from '../../src/routing/condition.js';
+import { type ConditionContext } from '../../src/routing/model.js';
+import { ConditionError } from '../../src/routing/errors.js';
 
 const context: ConditionContext = {
   outputs: {
@@ -26,8 +27,9 @@ describe('evaluateCondition', () => {
     ).toBe(true);
   });
 
-  it('supports arithmetic and negation', () => {
+  it('supports arithmetic, modulo, and negation', () => {
     expect(evaluateCondition('iteration + 1 === 3', context)).toBe(true);
+    expect(evaluateCondition('iteration % 2 === 0', context)).toBe(true);
     expect(evaluateCondition('!(outputs.verify.score < 5)', context)).toBe(true);
   });
 

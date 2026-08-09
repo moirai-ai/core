@@ -1,37 +1,21 @@
 import jsep from 'jsep';
 
-import { ConditionError } from '../errors/index.js';
+import { BinaryOperator, type ConditionContext, UnaryOperator } from './model.js';
+import { ConditionError } from './errors.js';
 
-/** Run-state made available to an edge condition expression. */
-export interface ConditionContext {
-  outputs: Record<string, unknown>;
-  input?: unknown;
-  answers?: Record<string, unknown>;
-  vars?: Record<string, unknown>;
-  iteration?: number;
+const BINARY_OPERATORS = new Map<string, BinaryOperator>(
+  Object.values(BinaryOperator).map((operator): [string, BinaryOperator] => [operator, operator]),
+);
+
+const UNARY_OPERATORS = new Map<string, UnaryOperator>(
+  Object.values(UnaryOperator).map((operator): [string, UnaryOperator] => [operator, operator]),
+);
+
+/** State threaded through evaluation: the resolved scope and the source expression. */
+interface EvaluationContext {
+  scope: Record<string, unknown>;
+  source: string;
 }
-
-type ExprNode = { type: string; [key: string]: unknown };
-
-const ALLOWED_BINARY = new Set([
-  '===',
-  '!==',
-  '==',
-  '!=',
-  '<',
-  '>',
-  '<=',
-  '>=',
-  '&&',
-  '||',
-  '+',
-  '-',
-  '*',
-  '/',
-  '%',
-]);
-
-const ALLOWED_UNARY = new Set(['!', '-', '+']);
 
 /**
  * Evaluate a sandboxed edge condition against run-state and coerce the result to
@@ -42,160 +26,192 @@ const ALLOWED_UNARY = new Set(['!', '-', '+']);
 export function evaluateCondition(expression: string, context: ConditionContext): boolean {
   const source = expression.trim();
 
-  if (source === '') {
-    throw new ConditionError('Condition expression is empty.');
-  }
+  if (source === '') throw new ConditionError('Condition expression is empty.');
 
-  let ast: ExprNode;
+  let ast: jsep.Expression;
 
   try {
-    ast = jsep(source) as unknown as ExprNode;
+    ast = jsep(source);
   } catch (cause) {
     throw new ConditionError(`Failed to parse condition: ${source}`, { cause });
   }
 
-  const scope: Record<string, unknown> = {
-    outputs: context.outputs,
-    input: context.input,
-    answers: context.answers,
-    vars: context.vars,
-    iteration: context.iteration,
+  const evaluation: EvaluationContext = {
+    scope: {
+      outputs: context.outputs,
+      input: context.input,
+      answers: context.answers,
+      vars: context.vars,
+      iteration: context.iteration,
+    },
+    source,
   };
 
-  return Boolean(evaluate(ast, scope, source));
+  return Boolean(evaluate(ast, evaluation));
 }
 
-function evaluate(node: ExprNode, scope: Record<string, unknown>, source: string): unknown {
-  switch (node.type) {
-    case 'Literal':
-      return node.value;
+function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
+  if (isLiteral(node)) return node.value;
 
-    case 'Identifier': {
-      const name = node.name as string;
-
-      if (!(name in scope)) {
-        throw new ConditionError(`Unknown identifier "${name}" in condition: ${source}`);
-      }
-
-      return scope[name];
+  if (isIdentifier(node)) {
+    if (!(node.name in context.scope)) {
+      throw new ConditionError(`Unknown identifier "${node.name}" in condition: ${context.source}`);
     }
 
-    case 'MemberExpression': {
-      const object = evaluate(node.object as ExprNode, scope, source);
-
-      if (object === null || object === undefined) {
-        return undefined;
-      }
-
-      const property = node.property as ExprNode;
-      const key = node.computed
-        ? String(evaluate(property, scope, source))
-        : (property.name as string);
-
-      return (object as Record<string, unknown>)[key];
-    }
-
-    case 'UnaryExpression': {
-      const operator = node.operator as string;
-
-      if (!ALLOWED_UNARY.has(operator)) {
-        throw new ConditionError(`Operator "${operator}" is not allowed in condition: ${source}`);
-      }
-
-      const argument = evaluate(node.argument as ExprNode, scope, source);
-
-      if (operator === '!') {
-        return !argument;
-      }
-
-      return operator === '-' ? -toNumber(argument) : toNumber(argument);
-    }
-
-    case 'BinaryExpression': {
-      const operator = node.operator as string;
-
-      if (!ALLOWED_BINARY.has(operator)) {
-        throw new ConditionError(`Operator "${operator}" is not allowed in condition: ${source}`);
-      }
-
-      const left = node.left as ExprNode;
-      const right = node.right as ExprNode;
-
-      if (operator === '&&') {
-        return evaluate(left, scope, source) && evaluate(right, scope, source);
-      }
-
-      if (operator === '||') {
-        return evaluate(left, scope, source) || evaluate(right, scope, source);
-      }
-
-      return applyBinary(operator, evaluate(left, scope, source), evaluate(right, scope, source));
-    }
-
-    case 'ConditionalExpression':
-      return evaluate(node.test as ExprNode, scope, source)
-        ? evaluate(node.consequent as ExprNode, scope, source)
-        : evaluate(node.alternate as ExprNode, scope, source);
-
-    case 'ArrayExpression':
-      return (node.elements as ExprNode[]).map((element) => evaluate(element, scope, source));
-
-    default:
-      throw new ConditionError(`Unsupported expression "${node.type}" in condition: ${source}`);
+    return context.scope[node.name];
   }
+
+  if (isMember(node)) {
+    const object = evaluate(node.object, context);
+
+    if (object === null || object === undefined) return undefined;
+
+    const key = memberKey(node, context);
+
+    return isRecord(object) ? object[key] : undefined;
+  }
+
+  if (isUnary(node)) {
+    const operator = UNARY_OPERATORS.get(node.operator);
+
+    if (operator === undefined) {
+      throw new ConditionError(
+        `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
+      );
+    }
+
+    const argument = evaluate(node.argument, context);
+
+    if (operator === UnaryOperator.Not) return !argument;
+
+    return operator === UnaryOperator.Negate ? -toNumber(argument) : toNumber(argument);
+  }
+
+  if (isBinary(node)) {
+    const operator = BINARY_OPERATORS.get(node.operator);
+
+    if (operator === undefined) {
+      throw new ConditionError(
+        `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
+      );
+    }
+
+    if (operator === BinaryOperator.And) {
+      return evaluate(node.left, context) && evaluate(node.right, context);
+    }
+
+    if (operator === BinaryOperator.Or) {
+      return evaluate(node.left, context) || evaluate(node.right, context);
+    }
+
+    return applyBinary(operator, evaluate(node.left, context), evaluate(node.right, context));
+  }
+
+  if (isConditional(node)) {
+    return evaluate(node.test, context)
+      ? evaluate(node.consequent, context)
+      : evaluate(node.alternate, context);
+  }
+
+  if (isArray(node)) {
+    return node.elements.map((element) =>
+      element === null ? undefined : evaluate(element, context),
+    );
+  }
+
+  throw new ConditionError(`Unsupported expression "${node.type}" in condition: ${context.source}`);
 }
 
-function applyBinary(operator: string, left: unknown, right: unknown): unknown {
+function memberKey(node: jsep.MemberExpression, context: EvaluationContext): string {
+  if (node.computed) return String(evaluate(node.property, context));
+
+  if (isIdentifier(node.property)) return node.property.name;
+
+  return String(evaluate(node.property, context));
+}
+
+function applyBinary(operator: BinaryOperator, left: unknown, right: unknown): unknown {
   switch (operator) {
-    case '===':
+    case BinaryOperator.StrictEqual:
       return left === right;
-    case '!==':
+    case BinaryOperator.StrictNotEqual:
       return left !== right;
-    case '==':
+    case BinaryOperator.LooseEqual:
       // eslint-disable-next-line eqeqeq
       return left == right;
-    case '!=':
+    case BinaryOperator.LooseNotEqual:
       // eslint-disable-next-line eqeqeq
       return left != right;
-    case '<':
+    case BinaryOperator.LessThan:
       return compare(left, right) < 0;
-    case '>':
+    case BinaryOperator.GreaterThan:
       return compare(left, right) > 0;
-    case '<=':
+    case BinaryOperator.LessThanOrEqual:
       return compare(left, right) <= 0;
-    case '>=':
+    case BinaryOperator.GreaterThanOrEqual:
       return compare(left, right) >= 0;
-    case '+':
+    case BinaryOperator.Add:
       if (typeof left === 'string' || typeof right === 'string') {
         return String(left) + String(right);
       }
       return toNumber(left) + toNumber(right);
-    case '-':
+    case BinaryOperator.Subtract:
       return toNumber(left) - toNumber(right);
-    case '*':
+    case BinaryOperator.Multiply:
       return toNumber(left) * toNumber(right);
-    case '/':
+    case BinaryOperator.Divide:
       return toNumber(left) / toNumber(right);
-    default:
+    case BinaryOperator.Modulo:
       return toNumber(left) % toNumber(right);
+    case BinaryOperator.And:
+    case BinaryOperator.Or:
+      throw new ConditionError(`Logical operator "${operator}" is handled before applyBinary.`);
   }
 }
 
 function compare(left: unknown, right: unknown): number {
-  if (typeof left === 'number' && typeof right === 'number') {
-    return left - right;
-  }
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
 
   const leftText = String(left);
   const rightText = String(right);
 
-  if (leftText < rightText) {
-    return -1;
-  }
+  if (leftText < rightText) return -1;
 
   return leftText > rightText ? 1 : 0;
 }
 
 function toNumber(value: unknown): number {
   return typeof value === 'number' ? value : Number(value);
+}
+
+function isLiteral(node: jsep.Expression): node is jsep.Literal {
+  return node.type === 'Literal';
+}
+
+function isIdentifier(node: jsep.Expression): node is jsep.Identifier {
+  return node.type === 'Identifier';
+}
+
+function isMember(node: jsep.Expression): node is jsep.MemberExpression {
+  return node.type === 'MemberExpression';
+}
+
+function isUnary(node: jsep.Expression): node is jsep.UnaryExpression {
+  return node.type === 'UnaryExpression';
+}
+
+function isBinary(node: jsep.Expression): node is jsep.BinaryExpression {
+  return node.type === 'BinaryExpression';
+}
+
+function isConditional(node: jsep.Expression): node is jsep.ConditionalExpression {
+  return node.type === 'ConditionalExpression';
+}
+
+function isArray(node: jsep.Expression): node is jsep.ArrayExpression {
+  return node.type === 'ArrayExpression';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
 }

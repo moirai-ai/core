@@ -1,5 +1,6 @@
 import { parseDotenv, buildEnvLookup, interpolate, resolveVars } from '../../src/config/env.js';
-import { ConfigError } from '../../src/errors/index.js';
+import { EnvSource } from '../../src/config/model.js';
+import { ConfigError } from '../../src/config/errors.js';
 
 describe('parseDotenv', () => {
   it('parses assignments, comments, blank lines, export prefix, and quotes', () => {
@@ -26,50 +27,49 @@ describe('parseDotenv', () => {
 
 describe('buildEnvLookup', () => {
   it('lets the dotenv file win by default', () => {
-    const lookup = buildEnvLookup({
+    const envLookup = buildEnvLookup({
       dotenv: { SHARED: 'from-dotenv', ONLY_DOTENV: 'x' },
       processEnv: { SHARED: 'from-process', ONLY_PROCESS: 'y' },
     });
 
-    expect(lookup).toEqual({ SHARED: 'from-dotenv', ONLY_DOTENV: 'x', ONLY_PROCESS: 'y' });
+    expect(envLookup).toEqual({ SHARED: 'from-dotenv', ONLY_DOTENV: 'x', ONLY_PROCESS: 'y' });
   });
 
   it('honors a flipped precedence so the process env wins', () => {
-    const lookup = buildEnvLookup({
+    const envLookup = buildEnvLookup({
       dotenv: { SHARED: 'from-dotenv' },
       processEnv: { SHARED: 'from-process' },
-      precedence: ['process', 'dotenv'],
+      precedence: [EnvSource.Process, EnvSource.Dotenv],
     });
 
-    expect(lookup.SHARED).toBe('from-process');
+    expect(envLookup.SHARED).toBe('from-process');
   });
 
   it('ignores sources omitted from the precedence list', () => {
-    const lookup = buildEnvLookup({
+    const envLookup = buildEnvLookup({
       dotenv: { A: 'dotenv' },
       processEnv: { A: 'process', B: 'process' },
-      precedence: ['dotenv'],
+      precedence: [EnvSource.Dotenv],
     });
 
-    expect(lookup).toEqual({ A: 'dotenv' });
+    expect(envLookup).toEqual({ A: 'dotenv' });
   });
 
   it('skips undefined process values', () => {
-    const lookup = buildEnvLookup({ processEnv: { DEFINED: 'yes', MISSING: undefined } });
-    expect(lookup).toEqual({ DEFINED: 'yes' });
+    const envLookup = buildEnvLookup({ processEnv: { DEFINED: 'yes', MISSING: undefined } });
+    expect(envLookup).toEqual({ DEFINED: 'yes' });
   });
 });
 
 describe('interpolate', () => {
   it('replaces references, applies defaults, and records missing names', () => {
-    const missing = new Set<string>();
-    const lookup = { HOST: 'localhost' };
+    const context = { envLookup: { HOST: 'localhost' }, missingNames: new Set<string>() };
 
-    expect(interpolate('http://${env:HOST}:${env:PORT:-5432}', lookup, missing)).toBe(
+    expect(interpolate('http://${env:HOST}:${env:PORT:-5432}', context)).toBe(
       'http://localhost:5432',
     );
-    expect(interpolate('${env:SECRET}', lookup, missing)).toBe('');
-    expect([...missing]).toEqual(['SECRET']);
+    expect(interpolate('${env:SECRET}', context)).toBe('');
+    expect([...context.missingNames]).toEqual(['SECRET']);
   });
 });
 

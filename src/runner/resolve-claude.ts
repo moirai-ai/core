@@ -1,30 +1,23 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import path from 'node:path';
 
-import { ClaudeBinaryError } from '../errors/index.js';
+import { type ResolveClaudeOptions, type ResolvedClaude } from './model.js';
+import { ClaudeBinaryError } from './errors.js';
 
-/** Injectable dependencies, primarily so resolution is testable without a real filesystem. */
-export interface ResolveClaudeOptions {
-  /** Explicit binary path (from `config.claude.binPath`); takes precedence over autodetection. */
-  binPathOverride?: string | null;
-  homeDir?: string;
-  pathEnv?: string;
-  fileExists?: (path: string) => boolean;
-  listDir?: (path: string) => string[];
-}
-
-/** A resolved `claude` binary and how it was found. */
-export interface ResolvedClaude {
-  path: string;
-  source: 'override' | 'bundle' | 'path';
+/** Resolved dependencies shared by the internal resolution helpers. */
+interface ResolveContext {
+  home: string;
+  pathEnv: string;
+  fileExists: (path: string) => boolean;
+  listDir: (path: string) => string[];
 }
 
 /** Bundle install layouts on macOS, each a versioned parent plus a binary suffix. */
 const BUNDLE_LOCATIONS = [
   {
     base: 'Library/Application Support/Claude/claude-code',
-    suffix: join('claude.app', 'Contents', 'MacOS', 'claude'),
+    suffix: path.join('claude.app', 'Contents', 'MacOS', 'claude'),
   },
   {
     base: 'Library/Application Support/Claude/claude-code-vm',
@@ -38,72 +31,61 @@ const BUNDLE_LOCATIONS = [
  * usable is found, or when a configured override does not exist.
  */
 export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): ResolvedClaude {
-  const fileExists = options.fileExists ?? existsSync;
-  const listDir = options.listDir ?? safeListDir;
-  const home = options.homeDir ?? homedir();
-  const pathEnv = options.pathEnv ?? process.env.PATH ?? '';
+  const context: ResolveContext = {
+    home: options.homeDir ?? homedir(),
+    pathEnv: options.pathEnv ?? process.env.PATH ?? '',
+    fileExists: options.fileExists ?? existsSync,
+    listDir: options.listDir ?? safeListDir,
+  };
   const override = options.binPathOverride;
 
   if (override !== undefined && override !== null && override !== '') {
-    if (!fileExists(override)) {
+    if (!context.fileExists(override)) {
       throw new ClaudeBinaryError(`Configured claude binary was not found at: ${override}`);
     }
 
     return { path: override, source: 'override' };
   }
 
-  const bundlePath = resolveFromBundles(home, fileExists, listDir);
+  const bundlePath = resolveFromBundles(context);
 
-  if (bundlePath !== null) {
-    return { path: bundlePath, source: 'bundle' };
-  }
+  if (bundlePath !== null) return { path: bundlePath, source: 'bundle' };
 
-  const pathBinary = resolveFromPath(pathEnv, fileExists);
+  const pathBinary = resolveFromPath(context);
 
-  if (pathBinary !== null) {
-    return { path: pathBinary, source: 'path' };
-  }
+  if (pathBinary !== null) return { path: pathBinary, source: 'path' };
 
   throw new ClaudeBinaryError(
     'Could not resolve the claude binary. Set claude.binPath in .moirai/config.yaml, or ensure `claude` is on PATH.',
   );
 }
 
-function resolveFromBundles(
-  home: string,
-  fileExists: (path: string) => boolean,
-  listDir: (path: string) => string[],
-): string | null {
+function resolveFromBundles(context: ResolveContext): string | null {
   for (const location of BUNDLE_LOCATIONS) {
-    const parent = join(home, location.base);
-    const versions = listDir(parent)
+    const parent = path.join(context.home, location.base);
+    const versions = context
+      .listDir(parent)
       .map((name) => ({ name, version: parseVersion(name) }))
       .filter((entry): entry is { name: string; version: number[] } => entry.version !== null)
-      .sort((a, b) => compareVersions(b.version, a.version));
+      .toSorted((a, b) => compareVersions(b.version, a.version));
 
     for (const entry of versions) {
-      const candidate = join(parent, entry.name, location.suffix);
+      const candidate = path.join(parent, entry.name, location.suffix);
 
-      if (fileExists(candidate)) {
-        return candidate;
-      }
+      if (context.fileExists(candidate)) return candidate;
     }
   }
 
   return null;
 }
 
-function resolveFromPath(pathEnv: string, fileExists: (path: string) => boolean): string | null {
-  for (const dir of pathEnv.split(delimiter)) {
-    if (dir === '') {
-      continue;
-    }
+function resolveFromPath(context: ResolveContext): string | null {
+  for (const dir of context.pathEnv.split(path.delimiter)) {
+    if (dir === '') continue;
 
-    const candidate = join(dir, 'claude');
+    const candidate = path.join(dir, 'claude');
 
-    if (fileExists(candidate)) {
-      return candidate;
-    }
+    if (context.fileExists(candidate)) return candidate;
   }
 
   return null;
@@ -111,11 +93,9 @@ function resolveFromPath(pathEnv: string, fileExists: (path: string) => boolean)
 
 function parseVersion(name: string): number[] | null {
   const parts = name.split('.');
-  const numbers = parts.map((part) => Number(part));
+  const numbers = parts.map(Number);
 
-  if (numbers.some((value) => !Number.isInteger(value))) {
-    return null;
-  }
+  if (numbers.some((value) => !Number.isInteger(value))) return null;
 
   return numbers;
 }
@@ -123,12 +103,10 @@ function parseVersion(name: string): number[] | null {
 function compareVersions(left: number[], right: number[]): number {
   const length = Math.max(left.length, right.length);
 
-  for (let index = 0; index < length; index += 1) {
+  for (let index = 0; index < length; index++) {
     const difference = (left[index] ?? 0) - (right[index] ?? 0);
 
-    if (difference !== 0) {
-      return difference;
-    }
+    if (difference !== 0) return difference;
   }
 
   return 0;
