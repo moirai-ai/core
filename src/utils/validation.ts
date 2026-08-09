@@ -3,7 +3,7 @@ import { type z } from 'zod';
 import { ValidationError } from './errors.js';
 
 interface Issue {
-  path: ReadonlyArray<PropertyKey>;
+  path: readonly PropertyKey[];
   message: string;
 }
 
@@ -29,7 +29,7 @@ function formatIssues(source: string, issues: readonly Issue[]): string {
   return `${source}: ${issues.length} validation error(s)\n${lines.join('\n')}`;
 }
 
-function formatPath(path: ReadonlyArray<PropertyKey>): string {
+function formatPath(path: readonly PropertyKey[]): string {
   let result = '';
 
   for (const segment of path) {

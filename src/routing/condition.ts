@@ -3,9 +3,13 @@ import jsep from 'jsep';
 import { BinaryOperator, type ConditionContext, UnaryOperator } from './model.js';
 import { ConditionError } from './errors.js';
 
-const ALLOWED_BINARY = new Set<string>(Object.values(BinaryOperator));
+const BINARY_OPERATORS = new Map<string, BinaryOperator>(
+  Object.values(BinaryOperator).map((operator): [string, BinaryOperator] => [operator, operator]),
+);
 
-const ALLOWED_UNARY = new Set<string>(Object.values(UnaryOperator));
+const UNARY_OPERATORS = new Map<string, UnaryOperator>(
+  Object.values(UnaryOperator).map((operator): [string, UnaryOperator] => [operator, operator]),
+);
 
 /** State threaded through evaluation: the resolved scope and the source expression. */
 interface EvaluationContext {
@@ -68,7 +72,9 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
   }
 
   if (isUnary(node)) {
-    if (!ALLOWED_UNARY.has(node.operator)) {
+    const operator = UNARY_OPERATORS.get(node.operator);
+
+    if (operator === undefined) {
       throw new ConditionError(
         `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
       );
@@ -76,27 +82,29 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
 
     const argument = evaluate(node.argument, context);
 
-    if (node.operator === UnaryOperator.Not) return !argument;
+    if (operator === UnaryOperator.Not) return !argument;
 
-    return node.operator === UnaryOperator.Negate ? -toNumber(argument) : toNumber(argument);
+    return operator === UnaryOperator.Negate ? -toNumber(argument) : toNumber(argument);
   }
 
   if (isBinary(node)) {
-    if (!ALLOWED_BINARY.has(node.operator)) {
+    const operator = BINARY_OPERATORS.get(node.operator);
+
+    if (operator === undefined) {
       throw new ConditionError(
         `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
       );
     }
 
-    if (node.operator === BinaryOperator.And) {
+    if (operator === BinaryOperator.And) {
       return evaluate(node.left, context) && evaluate(node.right, context);
     }
 
-    if (node.operator === BinaryOperator.Or) {
+    if (operator === BinaryOperator.Or) {
       return evaluate(node.left, context) || evaluate(node.right, context);
     }
 
-    return applyBinary(node.operator, evaluate(node.left, context), evaluate(node.right, context));
+    return applyBinary(operator, evaluate(node.left, context), evaluate(node.right, context));
   }
 
   if (isConditional(node)) {
@@ -122,7 +130,7 @@ function memberKey(node: jsep.MemberExpression, context: EvaluationContext): str
   return String(evaluate(node.property, context));
 }
 
-function applyBinary(operator: string, left: unknown, right: unknown): unknown {
+function applyBinary(operator: BinaryOperator, left: unknown, right: unknown): unknown {
   switch (operator) {
     case BinaryOperator.StrictEqual:
       return left === right;
@@ -155,8 +163,9 @@ function applyBinary(operator: string, left: unknown, right: unknown): unknown {
       return toNumber(left) / toNumber(right);
     case BinaryOperator.Modulo:
       return toNumber(left) % toNumber(right);
-    default:
-      throw new ConditionError(`Operator "${operator}" is not allowed in a condition.`);
+    case BinaryOperator.And:
+    case BinaryOperator.Or:
+      throw new ConditionError(`Logical operator "${operator}" is handled before applyBinary.`);
   }
 }
 

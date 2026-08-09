@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import path from 'node:path';
 
 import { type ResolveClaudeOptions, type ResolvedClaude } from './model.js';
 import { ClaudeBinaryError } from './errors.js';
@@ -17,7 +17,7 @@ interface ResolveContext {
 const BUNDLE_LOCATIONS = [
   {
     base: 'Library/Application Support/Claude/claude-code',
-    suffix: join('claude.app', 'Contents', 'MacOS', 'claude'),
+    suffix: path.join('claude.app', 'Contents', 'MacOS', 'claude'),
   },
   {
     base: 'Library/Application Support/Claude/claude-code-vm',
@@ -62,7 +62,7 @@ export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): Resolve
 
 function resolveFromBundles(context: ResolveContext): string | null {
   for (const location of BUNDLE_LOCATIONS) {
-    const parent = join(context.home, location.base);
+    const parent = path.join(context.home, location.base);
     const versions = context
       .listDir(parent)
       .map((name) => ({ name, version: parseVersion(name) }))
@@ -70,7 +70,7 @@ function resolveFromBundles(context: ResolveContext): string | null {
       .toSorted((a, b) => compareVersions(b.version, a.version));
 
     for (const entry of versions) {
-      const candidate = join(parent, entry.name, location.suffix);
+      const candidate = path.join(parent, entry.name, location.suffix);
 
       if (context.fileExists(candidate)) return candidate;
     }
@@ -80,10 +80,10 @@ function resolveFromBundles(context: ResolveContext): string | null {
 }
 
 function resolveFromPath(context: ResolveContext): string | null {
-  for (const dir of context.pathEnv.split(delimiter)) {
+  for (const dir of context.pathEnv.split(path.delimiter)) {
     if (dir === '') continue;
 
-    const candidate = join(dir, 'claude');
+    const candidate = path.join(dir, 'claude');
 
     if (context.fileExists(candidate)) return candidate;
   }
@@ -93,7 +93,7 @@ function resolveFromPath(context: ResolveContext): string | null {
 
 function parseVersion(name: string): number[] | null {
   const parts = name.split('.');
-  const numbers = parts.map((part) => Number(part));
+  const numbers = parts.map(Number);
 
   if (numbers.some((value) => !Number.isInteger(value))) return null;
 

@@ -75,7 +75,7 @@ export interface InterpolationContext {
  * `missingNames`.
  */
 export function interpolate(value: string, context: InterpolationContext): string {
-  return value.replace(INTERPOLATION_PATTERN, (_match, name: string, fallback?: string) => {
+  return value.replaceAll(INTERPOLATION_PATTERN, (_match, name: string, fallback?: string) => {
     if (name in context.envLookup) return context.envLookup[name];
 
     if (fallback !== undefined) return fallback;
