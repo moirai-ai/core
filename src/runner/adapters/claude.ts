@@ -2,8 +2,17 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { type ResolveClaudeOptions, type ResolvedClaude } from './model.js';
-import { ClaudeBinaryError } from './errors.js';
+import { ADAPTER_CAPABILITIES, Adapter } from '../../agents/model.js';
+import { SessionMode, SystemPromptMode } from '../../flows/model.js';
+import {
+  BinarySource,
+  type CliAdapter,
+  type InvocationRequest,
+  type InvocationSpec,
+  type ResolveBinaryOptions,
+  type ResolvedBinary,
+} from '../adapter.js';
+import { ClaudeBinaryError } from '../errors.js';
 
 /** Resolved dependencies shared by the internal resolution helpers. */
 interface ResolveContext {
@@ -30,7 +39,7 @@ const BUNDLE_LOCATIONS = [
  * newest installed application bundle, then `claude` on `PATH`. Throws when nothing
  * usable is found, or when a configured override does not exist.
  */
-export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): ResolvedClaude {
+export function resolveClaudeBinary(options: ResolveBinaryOptions = {}): ResolvedBinary {
   const context: ResolveContext = {
     home: options.homeDir ?? homedir(),
     pathEnv: options.pathEnv ?? process.env.PATH ?? '',
@@ -44,21 +53,88 @@ export function resolveClaudeBinary(options: ResolveClaudeOptions = {}): Resolve
       throw new ClaudeBinaryError(`Configured claude binary was not found at: ${override}`);
     }
 
-    return { path: override, source: 'override' };
+    return { path: override, source: BinarySource.Override };
   }
 
   const bundlePath = resolveFromBundles(context);
 
-  if (bundlePath !== null) return { path: bundlePath, source: 'bundle' };
+  if (bundlePath !== null) return { path: bundlePath, source: BinarySource.Bundle };
 
   const pathBinary = resolveFromPath(context);
 
-  if (pathBinary !== null) return { path: pathBinary, source: 'path' };
+  if (pathBinary !== null) return { path: pathBinary, source: BinarySource.Path };
 
   throw new ClaudeBinaryError(
     'Could not resolve the claude binary. Set claude.binPath in .moirai/config.yaml, or ensure `claude` is on PATH.',
   );
 }
+
+/**
+ * Map a normalized invocation request onto `claude` headless flags. The prompt is passed on
+ * stdin (`claude -p` with no positional argument); `thinking` appends an ultrathink trigger.
+ */
+export function buildClaudeInvocation(request: InvocationRequest): InvocationSpec {
+  const argv = [
+    '-p',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--permission-mode',
+    request.permissionMode,
+  ];
+
+  if (request.model !== undefined) argv.push('--model', request.model);
+
+  if (request.effort !== undefined) argv.push('--effort', request.effort);
+
+  if (request.systemPrompt !== undefined) {
+    const flag =
+      request.systemPrompt.mode === SystemPromptMode.Replace
+        ? '--system-prompt'
+        : '--append-system-prompt';
+    argv.push(flag, request.systemPrompt.text);
+  }
+
+  if (request.allowedTools !== undefined && request.allowedTools.length > 0) {
+    argv.push('--allowedTools', request.allowedTools.join(','));
+  }
+
+  if (request.mcpConfig !== undefined) {
+    argv.push('--mcp-config', JSON.stringify(request.mcpConfig), '--strict-mcp-config');
+  }
+
+  if (request.outputSchema !== undefined) {
+    argv.push('--json-schema', JSON.stringify(request.outputSchema));
+  }
+
+  if (request.guards?.maxBudgetUsd !== undefined) {
+    argv.push('--max-budget-usd', String(request.guards.maxBudgetUsd));
+  }
+
+  if (request.guards?.maxTurns !== undefined) {
+    argv.push('--max-turns', String(request.guards.maxTurns));
+  }
+
+  for (const dir of request.addDirs ?? []) {
+    argv.push('--add-dir', dir);
+  }
+
+  if (request.session?.mode === SessionMode.Resume && request.session.id !== undefined) {
+    argv.push('--resume', request.session.id);
+  }
+
+  const stdin = request.thinking === true ? `${request.prompt}\n\nultrathink` : request.prompt;
+
+  return { argv, stdin };
+}
+
+/** The Claude CLI adapter: routes to `claude` and declares its capabilities. */
+export const claudeAdapter: CliAdapter = {
+  id: Adapter.ClaudeCli,
+  capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
+  resolveBinary: resolveClaudeBinary,
+  buildInvocation: buildClaudeInvocation,
+};
 
 function resolveFromBundles(context: ResolveContext): string | null {
   for (const location of BUNDLE_LOCATIONS) {

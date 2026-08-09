@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
-import { resolveClaudeBinary } from '../../src/runner/resolve-claude.js';
-import { ClaudeBinaryError } from '../../src/runner/errors.js';
+import { resolveClaudeBinary } from '../../../src/runner/adapters/claude.js';
+import { ClaudeBinaryError } from '../../../src/runner/errors.js';
 
 const HOME = '/home/tester';
 const CODE_DIR = join(HOME, 'Library/Application Support/Claude/claude-code');
