@@ -501,9 +501,11 @@ function halted(scheduler: Scheduler): boolean {
 }
 
 function statusOf(scheduler: Scheduler): RunStatus {
+  if (scheduler.context.signal?.aborted === true) return RunStatus.Canceled;
+
   if (scheduler.failed) return RunStatus.Failed;
 
-  if (scheduler.stopped || scheduler.context.signal?.aborted === true) return RunStatus.Canceled;
+  if (scheduler.stopped) return RunStatus.Canceled;
 
   return RunStatus.Succeeded;
 }
