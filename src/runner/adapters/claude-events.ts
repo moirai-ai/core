@@ -1,12 +1,7 @@
 import { z } from 'zod';
 
-import {
-  EventType,
-  JSON_VALUE_SCHEMA,
-  type JsonValue,
-  type MoiraiEvent,
-  type Usage,
-} from '../../runs/model.js';
+import { EventType, JSON_VALUE_SCHEMA, type MoiraiEvent, type Usage } from '../../runs/model.js';
+import { type RunSummary } from '../adapter.js';
 
 // These schemas parse EXTERNAL `claude` output, so they are deliberately tolerant
 // (`z.object` strips unknown keys) rather than strict.
@@ -51,15 +46,6 @@ const INIT_LINE = z.object({
   session_id: z.string().optional(),
 });
 
-/** The outcome of one Claude invocation, returned when the stream ends. */
-export interface ClaudeStreamSummary {
-  sessionId?: string;
-  output?: JsonValue;
-  usd?: number;
-  usage?: Usage;
-  isError: boolean;
-}
-
 type ToolNames = Map<string, string>;
 
 /**
@@ -70,9 +56,9 @@ type ToolNames = Map<string, string>;
 export async function* mapClaudeStream(
   nodeId: string,
   lines: AsyncIterable<unknown>,
-): AsyncGenerator<MoiraiEvent, ClaudeStreamSummary> {
+): AsyncGenerator<MoiraiEvent, RunSummary> {
   const toolNames: ToolNames = new Map();
-  const summary: ClaudeStreamSummary = { isError: false };
+  const summary: RunSummary = { isError: false };
 
   for await (const line of lines) {
     const assistant = ASSISTANT_LINE.safeParse(line);
@@ -155,7 +141,7 @@ function* mapUserBlocks(
 function* mapResult(
   nodeId: string,
   data: z.infer<typeof RESULT_LINE>,
-  summary: ClaudeStreamSummary,
+  summary: RunSummary,
 ): Generator<MoiraiEvent> {
   summary.isError = data.is_error === true || data.subtype !== 'success';
   summary.output = data.structured_output ?? data.result ?? null;

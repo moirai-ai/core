@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { ADAPTER_CAPABILITIES, Adapter } from '../../agents/model.js';
 import { SessionMode, SystemPromptMode } from '../../flows/model.js';
+import { type MoiraiEvent } from '../../runs/model.js';
 import {
   BinarySource,
   type CliAdapter,
@@ -11,8 +12,12 @@ import {
   type InvocationSpec,
   type ResolveBinaryOptions,
   type ResolvedBinary,
+  type RunOptions,
+  type RunSummary,
 } from '../adapter.js';
 import { ClaudeBinaryError } from '../errors.js';
+import { runProcess } from '../process.js';
+import { mapClaudeStream } from './claude-events.js';
 
 /** Resolved dependencies shared by the internal resolution helpers. */
 interface ResolveContext {
@@ -128,12 +133,32 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
   return { argv, stdin };
 }
 
+/**
+ * Run one node with Claude: resolve the binary, spawn it with the built invocation, and map
+ * its stream-json output into node events, returning the run summary.
+ */
+export async function* runClaude(
+  nodeId: string,
+  request: InvocationRequest,
+  options: RunOptions = {},
+): AsyncGenerator<MoiraiEvent, RunSummary> {
+  const binary = resolveClaudeBinary(options.resolve);
+  const invocation = buildClaudeInvocation(request);
+  const stream = runProcess(
+    { command: binary.path, argv: invocation.argv, env: invocation.env, stdin: invocation.stdin },
+    { spawn: options.spawn, signal: options.signal },
+  );
+
+  return yield* mapClaudeStream(nodeId, stream);
+}
+
 /** The Claude CLI adapter: routes to `claude` and declares its capabilities. */
 export const claudeAdapter: CliAdapter = {
   id: Adapter.ClaudeCli,
   capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
   resolveBinary: resolveClaudeBinary,
   buildInvocation: buildClaudeInvocation,
+  run: runClaude,
 };
 
 function resolveFromBundles(context: ResolveContext): string | null {
