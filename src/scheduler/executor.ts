@@ -9,7 +9,8 @@ import {
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
-import { type RunSnapshot } from '../history/model.js';
+import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
+import { type RunStore } from '../history/store.js';
 import { evaluateCondition } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { type Spawner } from '../runner/process.js';
@@ -53,6 +54,8 @@ export interface ExecutionContext {
   vars?: Record<string, VarValue>;
   /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
   snapshot?: RunSnapshot;
+  /** Where the run's events and checkpoints are recorded; without one the run keeps no history. */
+  store?: RunStore;
   addDirs?: readonly string[];
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
@@ -106,6 +109,14 @@ type LoopSignal =
  * delivered in order once the pause is lifted.
  */
 export class Scheduler {
+  /** The events after which the run has reached a state worth checkpointing. */
+  static readonly #CHECKPOINTED_EVENTS = new Set([
+    EventType.NodeStateChanged,
+    EventType.RunPaused,
+    EventType.RunResumed,
+    EventType.RunFinished,
+  ]);
+
   // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
@@ -132,6 +143,7 @@ export class Scheduler {
 
   // Running tallies and terminal flags; a resumed run carries the ones it had already run up.
   readonly #elapsedBefore: number;
+  #startedAt = 0;
   #totalUsd: number;
   #succeededCount: number;
   #failed = false;
@@ -165,12 +177,72 @@ export class Scheduler {
    * not begin until the returned generator is pulled.
    */
   static async *execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
-    return yield* new Scheduler(context).#run();
+    const scheduler = new Scheduler(context);
+
+    return yield* scheduler.#record(scheduler.#run());
+  }
+
+  /**
+   * Mirror a run into its store on the way out: each event is logged before the caller sees it, and
+   * the ones that leave the run in a new state are followed by a checkpoint.
+   */
+  async *#record(
+    events: AsyncGenerator<MoiraiEvent, RunResult>,
+  ): AsyncGenerator<MoiraiEvent, RunResult> {
+    const store = this.#context.store;
+
+    if (store === undefined) return yield* events;
+
+    let step = await events.next();
+
+    while (!step.done) {
+      await store.append(step.value);
+
+      if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
+
+      yield step.value;
+
+      step = await events.next();
+    }
+
+    return step.value;
+  }
+
+  /** The run as it stands: what a resumed run is rebuilt from. */
+  #snapshot(): RunSnapshot {
+    return {
+      version: SNAPSHOT_VERSION,
+      runId: this.#context.runId,
+      flowId: this.#context.flow.id,
+      signals: Object.fromEntries(this.#signals),
+      pauses: this.#pauseSnapshots(),
+      totals: {
+        usd: this.#totalUsd,
+        ms: this.#elapsed(),
+        nodes: this.#succeededCount,
+      },
+      ...this.#state.snapshot(),
+    };
+  }
+
+  /** The pauses in force, the run-wide one first, as a checkpoint records them. */
+  #pauseSnapshots(): PauseSnapshot[] {
+    const pauses: PauseSnapshot[] = [];
+
+    if (this.#runPause !== undefined) pauses.push({ reason: this.#runPause.reason });
+
+    for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
+
+    return pauses;
+  }
+
+  #elapsed(): number {
+    return this.#elapsedBefore + (this.#now() - this.#startedAt);
   }
 
   /** Run the flow to completion, streaming events and returning the run result. */
   async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
-    const startedAt = this.#now();
+    this.#startedAt = this.#now();
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
@@ -272,7 +344,7 @@ export class Scheduler {
     const status = this.#statusOf();
     const totals: RunTotals = {
       usd: this.#totalUsd,
-      ms: this.#elapsedBefore + (this.#now() - startedAt),
+      ms: this.#elapsed(),
       nodes: this.#succeededCount,
     };
 

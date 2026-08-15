@@ -25,6 +25,7 @@ import {
   type RunSnapshot,
   SNAPSHOT_VERSION,
 } from '../../src/history/model.js';
+import { type RunStore } from '../../src/history/store.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
 import { type ExecutionContext, type RunResult } from '../../src/scheduler/executor.js';
 import { Run } from '../../src/scheduler/run.js';
@@ -90,6 +91,28 @@ function linearFlow(): Flow {
     nodes: [agentNode('a'), agentNode('b')],
     edges: [{ id: 'a-b', from: 'a', to: 'b', kind: EdgeKind.Always }],
   });
+}
+
+function memoryStore(): RunStore & { events: MoiraiEvent[]; closed: boolean } {
+  const store = {
+    events: [] as MoiraiEvent[],
+    closed: false,
+    append(event: MoiraiEvent): Promise<void> {
+      store.events.push(event);
+
+      return Promise.resolve();
+    },
+    save(): Promise<void> {
+      return Promise.resolve();
+    },
+    close(): Promise<void> {
+      store.closed = true;
+
+      return Promise.resolve();
+    },
+  };
+
+  return store;
 }
 
 function checkpoint(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
@@ -256,6 +279,16 @@ describe('Run', () => {
       { type: EventType.RunPaused, nodeId: undefined, reason: 'paused by request' },
     ]);
     expect(started).toBeGreaterThan(resumed);
+  });
+
+  it('records the run in its store and closes it at the end', async () => {
+    const store = memoryStore();
+
+    const { events, result } = await driveRun(() => undefined, linearFlow(), { store });
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(store.events).toEqual(events);
+    expect(store.closed).toBe(true);
   });
 
   it('brings a checkpointed run back held until it is resumed', async () => {

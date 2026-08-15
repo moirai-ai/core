@@ -12,6 +12,7 @@ import {
   type RunSnapshot,
   SNAPSHOT_VERSION,
 } from '../../src/history/model.js';
+import { type RunStore } from '../../src/history/store.js';
 import {
   EdgeSignal,
   EventType,
@@ -238,6 +239,31 @@ class PausingControl implements RunControl {
   resume(options: { nodeId?: string; reason?: string } = {}): void {
     this.#resumes.get(options.nodeId)?.(options.reason ?? 'resumed');
     this.#resumes.delete(options.nodeId);
+  }
+}
+
+/** A run store kept in memory, standing in for the file-backed one. */
+class MemoryRunStore implements RunStore {
+  readonly events: MoiraiEvent[] = [];
+  readonly snapshots: RunSnapshot[] = [];
+  closed = false;
+
+  append(event: MoiraiEvent): Promise<void> {
+    this.events.push(event);
+
+    return Promise.resolve();
+  }
+
+  save(snapshot: RunSnapshot): Promise<void> {
+    this.snapshots.push(RUN_SNAPSHOT_SCHEMA.parse(snapshot));
+
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    this.closed = true;
+
+    return Promise.resolve();
   }
 }
 
@@ -668,6 +694,69 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Canceled);
     expect(runningCount(events, 'a')).toBe(0);
+  });
+
+  it('records every event and checkpoints the states a run passes through', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 0.5 }));
+    const store = new MemoryRunStore();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { store },
+    );
+    const checkpoint = store.snapshots.at(-1);
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(store.events).toEqual(events);
+    expect(checkpoint?.nodes).toEqual({
+      a: { state: NodeState.Succeeded, iteration: 1, output: { node: 'a' } },
+      b: { state: NodeState.Succeeded, iteration: 1, output: { node: 'b' } },
+    });
+    expect(checkpoint?.signals).toEqual({ 'a-b': EdgeSignal.Fire });
+    expect(checkpoint?.totals).toEqual({ usd: 1, ms: 0, nodes: 2 });
+  });
+
+  it('checkpoints the pauses a run is holding', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+    const store = new MemoryRunStore();
+
+    await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { control, store },
+      (event) => {
+        if (event.type === EventType.RunStarted) control.pause({ nodeId: 'b', reason: 'hold b' });
+
+        if (event.type === EventType.RunPaused) control.resume({ nodeId: 'b' });
+      },
+    );
+
+    const held = store.snapshots.find((taken) => taken.pauses.length > 0);
+
+    expect(held?.pauses).toEqual([{ nodeId: 'b', reason: 'hold b' }]);
+    expect(store.snapshots.at(-1)?.pauses).toEqual([]);
+  });
+
+  it('resumes from the checkpoint a finished run wrote, re-running nothing', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id } }));
+    const store = new MemoryRunStore();
+    const twoNodes = flow({
+      entry: ['a'],
+      nodes: [agentNode('a'), agentNode('b')],
+      edges: [edge('a', 'b')],
+    });
+
+    await drive(twoNodes, adapter, { store });
+
+    const { events, result } = await drive(twoNodes, adapter, {
+      snapshot: store.snapshots.at(-1),
+    });
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
+    expect(events.some((event) => event.type === EventType.NodeStateChanged)).toBe(false);
   });
 
   it('picks a checkpointed run up without re-running what finished', async () => {
