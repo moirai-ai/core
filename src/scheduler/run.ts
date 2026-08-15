@@ -1,3 +1,10 @@
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { SocketClarifyBridge } from '../clarify/socket-bridge.js';
+import { NodeType } from '../flows/model.js';
 import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
 import {
   type ApprovalDecision,
@@ -16,7 +23,7 @@ import { execute, type ExecutionContext, type RunResult } from './executor.js';
 export class Run implements RunControl {
   readonly id: string;
 
-  private readonly context: ExecutionContext;
+  private readonly baseContext: ExecutionContext;
   private readonly controller = new AbortController();
   private readonly pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
   private readonly bufferedDecisions = new Map<string, ApprovalDecision>();
@@ -28,27 +35,64 @@ export class Run implements RunControl {
 
   constructor(context: ExecutionContext) {
     this.id = context.runId;
-    this.context = { ...context, control: this, signal: this.controller.signal };
+    this.baseContext = context;
 
     if (context.signal !== undefined) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
     }
   }
 
-  /** Run the flow to completion, streaming its events to `events()` consumers along the way. */
+  /**
+   * Run the flow to completion, streaming its events to `events()` consumers along the way. When
+   * any node clarifies, a {@link SocketClarifyBridge} is started for the run and torn down at the
+   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller.
+   */
   async start(): Promise<RunResult> {
-    const generator = execute(this.context);
+    // An injected bridge is owned by the caller; a self-managed one is started and closed here.
+    const owned =
+      this.baseContext.clarify === undefined && this.needsClarify()
+        ? new SocketClarifyBridge(this.socketPath())
+        : undefined;
 
-    let step = await generator.next();
-    while (!step.done) {
-      this.emit(step.value);
-      step = await generator.next();
+    if (owned !== undefined) await owned.start();
+
+    const context: ExecutionContext = {
+      ...this.baseContext,
+      control: this,
+      signal: this.controller.signal,
+      clarify: this.baseContext.clarify ?? owned,
+      clarifyLaunch:
+        owned === undefined
+          ? this.baseContext.clarifyLaunch
+          : { socketPath: owned.socketPath, command: process.execPath, args: [askBinPath()] },
+    };
+
+    try {
+      const generator = execute(context);
+
+      let step = await generator.next();
+      while (!step.done) {
+        this.emit(step.value);
+        step = await generator.next();
+      }
+
+      return step.value;
+    } finally {
+      this.closed = true;
+      this.wake();
+
+      if (owned !== undefined) await owned.close();
     }
+  }
 
-    this.closed = true;
-    this.wake();
+  private needsClarify(): boolean {
+    return this.baseContext.flow.nodes.some(
+      (node) => node.type === NodeType.Agent && node.interaction?.clarify === true,
+    );
+  }
 
-    return step.value;
+  private socketPath(): string {
+    return path.join(tmpdir(), `moirai-${this.id}-${randomUUID()}.sock`);
   }
 
   /** Stream the run's events; may be consumed by more than one reader, each from the start. */
@@ -160,4 +204,9 @@ export class Run implements RunControl {
 /** Create a {@link Run} for a flow execution. The run does not start until `start()` is called. */
 export function createRun(context: ExecutionContext): Run {
   return new Run(context);
+}
+
+/** Resolve the bundled `moirai-ask` MCP bridge binary, relative to this compiled module. */
+function askBinPath(): string {
+  return fileURLToPath(new URL('../bin/moirai-ask.js', import.meta.url));
 }

@@ -26,6 +26,7 @@ import { type ToolDefinition } from '../tools/model.js';
 import {
   buildInvocationRequest,
   buildRouterInvocationRequest,
+  type ClarifyLaunch,
   type InvocationBuildContext,
 } from './caller.js';
 import {
@@ -54,6 +55,7 @@ export interface ExecutionContext {
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
   clarify?: ClarifyBridge;
+  clarifyLaunch?: ClarifyLaunch;
   spawn?: Spawner;
   signal?: AbortSignal;
   now?: () => number;
@@ -561,6 +563,7 @@ function buildContext(scheduler: Scheduler): InvocationBuildContext {
     config: scheduler.context.config,
     template: scheduler.state.templateContext(),
     addDirs: scheduler.context.addDirs,
+    clarify: scheduler.context.clarifyLaunch,
   };
 }
 
