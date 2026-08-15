@@ -29,6 +29,9 @@
   ],
   "main": "dist/cjs/index.js",
   "types": "./dist/types/index.d.ts",
+  "bin": {
+    "moirai-ask": "dist/esm/bin/moirai-ask.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/types/index.d.ts",
@@ -49,6 +52,7 @@
     "prepare": "husky"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
     "ajv": "^8.20.0",
     "jsep": "^1.4.0",
     "yaml": "^2.9.0",
