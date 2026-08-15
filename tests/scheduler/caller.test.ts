@@ -11,8 +11,8 @@ import {
   type AgentNode,
   ROUTER_NODE_SCHEMA,
   type RouterNode,
-  SessionMode,
 } from '../../src/flows/model.js';
+import { SessionMode } from '../../src/runner/adapter.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
 import {
   buildInvocationRequest,
@@ -73,11 +73,11 @@ describe('buildInvocationRequest', () => {
     expect(request.outputSchema).toEqual({ type: 'object' });
     expect(request.allowedTools).toBeUndefined();
     expect(request.mcpConfig).toBeUndefined();
-    expect(request.session).toBeUndefined();
+    expect(request.session).toEqual({ mode: SessionMode.Fresh, persist: true });
     expect(request.guards).toBeUndefined();
   });
 
-  it('applies node overrides, tools, session, and CLI-enforced guards', () => {
+  it('applies node overrides, tools, and CLI-enforced guards', () => {
     const request = buildInvocationRequest(
       agentNode({
         id: 'review',
@@ -87,7 +87,7 @@ describe('buildInvocationRequest', () => {
         thinking: true,
         systemPrompt: { mode: 'append', text: 'Be strict.' },
         tools: ['Read', 'execute_sql'],
-        session: SessionMode.Resume,
+        keepContext: true,
         guards: { maxTurns: 20, maxBudgetUsd: 1.5, timeoutMs: 1000 },
       }),
       context(),
@@ -101,8 +101,26 @@ describe('buildInvocationRequest', () => {
     expect(request.mcpConfig).toEqual({
       mcpServers: { sql: { type: McpTransport.Stdio, command: 'node', args: ['./sql.mjs'] } },
     });
-    expect(request.session).toEqual({ mode: SessionMode.Resume });
+    expect(request.session).toEqual({ mode: SessionMode.Fresh, persist: true });
     expect(request.guards).toEqual({ maxTurns: 20, maxBudgetUsd: 1.5 });
+  });
+
+  it('continues the session the run hands it', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go' }),
+      context({ sessionId: 'sess-1' }),
+    );
+
+    expect(request.session).toEqual({ mode: SessionMode.Resume, id: 'sess-1', persist: true });
+  });
+
+  it('turns session persistence off when the workspace cannot resume runs', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go' }),
+      context({ config: CONFIG_SCHEMA.parse({ version: 1, resume: { enabled: false } }) }),
+    );
+
+    expect(request.session).toEqual({ mode: SessionMode.Fresh, persist: false });
   });
 
   it('omits guards that only carry non-CLI limits', () => {
@@ -217,7 +235,7 @@ describe('buildRouterInvocationRequest', () => {
     expect(request.permissionMode).toBe(PermissionMode.Default);
     expect(request.outputSchema).toEqual({ type: 'object' });
     expect(request.allowedTools).toBeUndefined();
-    expect(request.session).toBeUndefined();
+    expect(request.session).toEqual({ mode: SessionMode.Fresh, persist: true });
     expect(request.systemPrompt).toBeUndefined();
   });
 

@@ -1,5 +1,6 @@
 import { type VarValue } from '../config/model.js';
 import { type Flow } from '../flows/model.js';
+import { type NodeSnapshot, type RunSnapshot } from '../history/model.js';
 import { type ConditionContext } from '../routing/model.js';
 import { EventType, type JsonValue, type MoiraiEvent, NodeState } from '../runs/model.js';
 import { type TemplateContext } from '../templating/render.js';
@@ -17,6 +18,13 @@ export interface RunStateOptions {
  * that downstream prompts and edge conditions resolve against.
  */
 export class RunState {
+  static readonly #TERMINAL_STATES = new Set([
+    NodeState.Succeeded,
+    NodeState.Failed,
+    NodeState.Skipped,
+    NodeState.Canceled,
+  ]);
+
   // Run-wide inputs, fixed for the run.
   readonly vars: Record<string, VarValue>;
   readonly input?: JsonValue;
@@ -26,7 +34,12 @@ export class RunState {
   readonly #answers = new Map<string, JsonValue>();
   readonly #states = new Map<string, NodeState>();
   readonly #iterations = new Map<string, number>();
-  readonly #sessionIds = new Map<string, string>();
+
+  // Adapter sessions: the one a node runs in now, the one its last finished run used, and every
+  // session the run has created — what tearing the run down has to clean up.
+  readonly #activeSessions = new Map<string, string>();
+  readonly #lastSessions = new Map<string, string>();
+  readonly #sessionLog = new Set<string>();
 
   constructor(flow: Flow, options: RunStateOptions = {}) {
     this.vars = options.vars ?? {};
@@ -38,6 +51,53 @@ export class RunState {
     }
   }
 
+  /**
+   * Rebuild the state of a checkpointed run. Nodes the flow no longer declares are dropped, so a
+   * flow edited between runs resumes with the nodes it has now.
+   */
+  static restore(flow: Flow, snapshot: RunSnapshot): RunState {
+    const state = new RunState(flow, { vars: snapshot.vars, input: snapshot.input });
+
+    for (const [nodeId, node] of Object.entries(snapshot.nodes)) {
+      if (!state.#states.has(nodeId)) continue;
+
+      const { output, answer, activeSessionId, lastSessionId } = node;
+
+      state.#states.set(nodeId, node.state);
+      state.#iterations.set(nodeId, node.iteration);
+
+      if (output !== undefined) state.#outputs.set(nodeId, output);
+
+      if (answer !== undefined) state.#answers.set(nodeId, answer);
+
+      if (activeSessionId !== undefined) state.#activeSessions.set(nodeId, activeSessionId);
+
+      if (lastSessionId !== undefined) state.#lastSessions.set(nodeId, lastSessionId);
+    }
+
+    for (const sessionId of snapshot.sessions) state.#sessionLog.add(sessionId);
+
+    return state;
+  }
+
+  /** The part of a checkpoint this state owns: the run inputs, every node, and its sessions. */
+  snapshot(): Pick<RunSnapshot, 'vars' | 'input' | 'nodes' | 'sessions'> {
+    const nodes: Record<string, NodeSnapshot> = {};
+
+    for (const [nodeId, state] of this.#states) {
+      nodes[nodeId] = {
+        state,
+        iteration: this.iterationOf(nodeId),
+        output: this.#outputs.get(nodeId),
+        answer: this.#answers.get(nodeId),
+        activeSessionId: this.#activeSessions.get(nodeId),
+        lastSessionId: this.#lastSessions.get(nodeId),
+      };
+    }
+
+    return { vars: this.vars, input: this.input, nodes, sessions: [...this.#sessionLog] };
+  }
+
   stateOf(nodeId: string): NodeState {
     return this.#states.get(nodeId) ?? NodeState.Pending;
   }
@@ -45,11 +105,13 @@ export class RunState {
   /** Set a node's lifecycle state without announcing it; used for silent resets such as re-arm. */
   setState(nodeId: string, state: NodeState): void {
     this.#states.set(nodeId, state);
+
+    if (RunState.#TERMINAL_STATES.has(state)) this.closeSession(nodeId);
   }
 
   /** Transition a node to a new lifecycle state and produce the event announcing the change. */
   enter(nodeId: string, state: NodeState): MoiraiEvent {
-    this.#states.set(nodeId, state);
+    this.setState(nodeId, state);
 
     return {
       type: EventType.NodeStateChanged,
@@ -84,12 +146,32 @@ export class RunState {
     this.#answers.set(nodeId, answer);
   }
 
-  sessionIdOf(nodeId: string): string | undefined {
-    return this.#sessionIds.get(nodeId);
+  /** The session a node is running in right now — what re-entering an unfinished node resumes. */
+  activeSessionOf(nodeId: string): string | undefined {
+    return this.#activeSessions.get(nodeId);
   }
 
-  setSessionId(nodeId: string, sessionId: string): void {
-    this.#sessionIds.set(nodeId, sessionId);
+  setActiveSession(nodeId: string, sessionId: string): void {
+    this.#activeSessions.set(nodeId, sessionId);
+    this.#sessionLog.add(sessionId);
+  }
+
+  /** The session of a node's last finished run — what an explicit `session: resume` continues. */
+  lastSessionOf(nodeId: string): string | undefined {
+    return this.#lastSessions.get(nodeId);
+  }
+
+  /**
+   * Scratch the session a node ran in, keeping it only as its last one. A node that finishes lets
+   * go of its context, so the next iteration of a looping node starts a fresh one.
+   */
+  closeSession(nodeId: string): void {
+    const sessionId = this.#activeSessions.get(nodeId);
+
+    if (sessionId === undefined) return;
+
+    this.#activeSessions.delete(nodeId);
+    this.#lastSessions.set(nodeId, sessionId);
   }
 
   /** The run-state a node's prompt is templated against. */

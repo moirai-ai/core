@@ -9,11 +9,14 @@ import {
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
+import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
+import { type RunStore } from '../history/store.js';
 import { evaluateCondition } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { type Spawner } from '../runner/process.js';
 import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
 import {
+  EdgeSignal,
   EventType,
   type JsonValue,
   type MoiraiEvent,
@@ -49,6 +52,10 @@ export interface ExecutionContext {
   runId: string;
   input?: JsonValue;
   vars?: Record<string, VarValue>;
+  /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
+  snapshot?: RunSnapshot;
+  /** Where the run's events and checkpoints are recorded; without one the run keeps no history. */
+  store?: RunStore;
   addDirs?: readonly string[];
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
@@ -64,12 +71,6 @@ export interface RunResult {
   status: RunStatus;
   totals: RunTotals;
   outputs: Record<string, JsonValue>;
-}
-
-/** Whether an edge delivers a run token or a skip token to its target. */
-enum EdgeSignal {
-  Fire = 'fire',
-  Skip = 'skip',
 }
 
 /** The result of running one node: its output (on success) or a reason (on failure). */
@@ -108,6 +109,15 @@ type LoopSignal =
  * delivered in order once the pause is lifted.
  */
 export class Scheduler {
+  /** The events after which the run has reached a state worth checkpointing. */
+  static readonly #CHECKPOINTED_EVENTS = new Set([
+    EventType.NodeStateChanged,
+    EventType.NodeSession,
+    EventType.RunPaused,
+    EventType.RunResumed,
+    EventType.RunFinished,
+  ]);
+
   // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
@@ -132,19 +142,33 @@ export class Scheduler {
   #runPause: PendingPause | undefined;
   #pauseWait: Promise<LoopSignal> | undefined;
 
-  // Running tallies and terminal flags.
-  #totalUsd = 0;
-  #succeededCount = 0;
+  // Running tallies and terminal flags; a resumed run carries the ones it had already run up.
+  readonly #elapsedBefore: number;
+  #startedAt = 0;
+  #totalUsd: number;
+  #succeededCount: number;
   #failed = false;
   #stopped = false;
 
   constructor(context: ExecutionContext) {
+    const { snapshot } = context;
+
     this.#context = context;
     this.#graph = new FlowGraph(context.flow);
-    this.#state = new RunState(context.flow, { vars: context.vars, input: context.input });
+    this.#state =
+      snapshot === undefined
+        ? new RunState(context.flow, { vars: context.vars, input: context.input })
+        : RunState.restore(context.flow, snapshot);
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
     this.#now = context.now ?? (() => Date.now());
     this.#pauseStream = context.control?.pauses?.()[Symbol.asyncIterator]();
+    this.#elapsedBefore = snapshot?.totals.ms ?? 0;
+    this.#totalUsd = snapshot?.totals.usd ?? 0;
+    this.#succeededCount = snapshot?.totals.nodes ?? 0;
+
+    for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
+      this.#signals.set(edgeId, signal);
+    }
 
     this.#watchPauses();
   }
@@ -154,12 +178,82 @@ export class Scheduler {
    * not begin until the returned generator is pulled.
    */
   static async *execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
-    return yield* new Scheduler(context).#run();
+    const scheduler = new Scheduler(context);
+
+    return yield* scheduler.#record(scheduler.#run());
+  }
+
+  /**
+   * Mirror a run into its store on the way out: each event is logged before the caller sees it, and
+   * the ones that leave the run in a new state are followed by a checkpoint.
+   */
+  async *#record(
+    events: AsyncGenerator<MoiraiEvent, RunResult>,
+  ): AsyncGenerator<MoiraiEvent, RunResult> {
+    const store = this.#context.store;
+
+    if (store === undefined) return yield* events;
+
+    let step = await events.next();
+
+    while (!step.done) {
+      await store.append(step.value);
+
+      if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
+
+      yield step.value;
+
+      step = await events.next();
+    }
+
+    return step.value;
+  }
+
+  /** The run as it stands: what a resumed run is rebuilt from. */
+  #snapshot(): RunSnapshot {
+    return {
+      version: SNAPSHOT_VERSION,
+      runId: this.#context.runId,
+      flowId: this.#context.flow.id,
+      signals: Object.fromEntries(this.#signals),
+      pauses: this.#pauseSnapshots(),
+      totals: {
+        usd: this.#totalUsd,
+        ms: this.#elapsed(),
+        nodes: this.#succeededCount,
+      },
+      ...this.#state.snapshot(),
+    };
+  }
+
+  /** The pauses in force, the run-wide one first, as a checkpoint records them. */
+  #pauseSnapshots(): PauseSnapshot[] {
+    const pauses: PauseSnapshot[] = [];
+
+    if (this.#runPause !== undefined) pauses.push({ reason: this.#runPause.reason });
+
+    for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
+
+    return pauses;
+  }
+
+  /**
+   * Take from a running node's event whatever the run-state has to remember — its session, which a
+   * checkpoint needs while the node is still in flight, not only once it ends.
+   */
+  #observe(event: MoiraiEvent): void {
+    if (event.type !== EventType.NodeSession) return;
+
+    this.#state.setActiveSession(event.nodeId, event.sessionId);
+  }
+
+  #elapsed(): number {
+    return this.#elapsedBefore + (this.#now() - this.#startedAt);
   }
 
   /** Run the flow to completion, streaming events and returning the run result. */
   async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
-    const startedAt = this.#now();
+    this.#startedAt = this.#now();
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
@@ -167,7 +261,11 @@ export class Scheduler {
     let questionNext = questions !== undefined ? Scheduler.#primeQuestion(questions) : undefined;
 
     try {
-      for (const entryId of this.#graph.entry) yield* this.#begin(entryId);
+      if (this.#context.snapshot === undefined) {
+        for (const entryId of this.#graph.entry) yield* this.#beginIteration(entryId);
+      } else {
+        yield* this.#pickUpCheckpoint();
+      }
 
       while (this.#hasPendingWork()) {
         const waits = [...this.#resumeWaits.values()];
@@ -233,6 +331,8 @@ export class Scheduler {
 
           case SignalKind.Node: {
             if (!signal.step.done) {
+              this.#observe(signal.step.value);
+
               yield signal.step.value;
               this.#prime(signal.nodeId);
               continue;
@@ -257,7 +357,7 @@ export class Scheduler {
     const status = this.#statusOf();
     const totals: RunTotals = {
       usd: this.#totalUsd,
-      ms: this.#now() - startedAt,
+      ms: this.#elapsed(),
       nodes: this.#succeededCount,
     };
 
@@ -352,14 +452,55 @@ export class Scheduler {
     }
   }
 
-  /** Begin running a node: advance its iteration, spawn its generator, and announce `Running`. */
+  /**
+   * Pick a checkpointed run back up: re-enter what it left unfinished, re-announce the approvals it
+   * was waiting on, and re-check the nodes whose turn the restored edge signals say has come.
+   */
+  *#pickUpCheckpoint(): Generator<MoiraiEvent> {
+    for (const [nodeId, node] of this.#graph.nodes) {
+      const state = this.#state.stateOf(nodeId);
+
+      if (state === NodeState.Running || state === NodeState.AwaitingInput) {
+        yield* this.#begin(nodeId);
+        continue;
+      }
+
+      if (state === NodeState.AwaitingApproval) {
+        const output = this.#state.outputOf(nodeId) ?? null;
+
+        yield* this.#requestApproval(nodeId, node, { ok: true, output, usd: 0 });
+        continue;
+      }
+
+      if (state !== NodeState.Pending) continue;
+
+      if (this.#graph.entry.includes(nodeId)) {
+        yield* this.#beginIteration(nodeId);
+        continue;
+      }
+
+      yield* this.#maybeBeginForward(nodeId);
+      yield* this.#maybeReArm(nodeId);
+    }
+  }
+
+  /** Begin a node's next iteration. */
+  *#beginIteration(nodeId: string): Generator<MoiraiEvent> {
+    this.#state.enterIteration(nodeId);
+
+    yield* this.#begin(nodeId);
+  }
+
+  /**
+   * Start a node in the iteration it already stands in, announcing `Running` — or, when a pause
+   * holds it, keep the start back until that pause lifts.
+   */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
     if (this.#isPaused(nodeId)) {
       this.#deferredStarts.add(nodeId);
       return;
     }
 
-    this.#state.enterIteration(nodeId);
     this.#running.set(nodeId, this.#runNode(nodeId));
     this.#prime(nodeId);
 
@@ -561,7 +702,7 @@ export class Scheduler {
 
     const fires = incoming.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
 
-    yield* fires ? this.#begin(nodeId) : this.#skip(nodeId);
+    yield* fires ? this.#beginIteration(nodeId) : this.#skip(nodeId);
   }
 
   /** Mark a node skipped and propagate a skip token along every outgoing edge. */
@@ -600,7 +741,7 @@ export class Scheduler {
     }
 
     this.#resetLoop(headerId, backEdges);
-    yield* this.#begin(headerId);
+    yield* this.#beginIteration(headerId);
   }
 
   /** Reset every node and internal edge of the loop(s) closed by `backEdges` for a fresh iteration. */
@@ -627,7 +768,7 @@ export class Scheduler {
     if (node === undefined) return { ok: false, message: `Unknown node "${nodeId}".` };
 
     if (node.type === NodeType.Agent) {
-      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext()));
+      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext(node)));
     }
 
     if (node.type === NodeType.Router) return yield* this.#runRouter(node);
@@ -655,7 +796,7 @@ export class Scheduler {
       signal: this.#context.signal,
     });
 
-    if (summary.sessionId !== undefined) this.#state.setSessionId(node.id, summary.sessionId);
+    if (summary.sessionId !== undefined) this.#state.setActiveSession(node.id, summary.sessionId);
 
     if (summary.isError) return { ok: false };
 
@@ -676,7 +817,7 @@ export class Scheduler {
   async *#runRouter(node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
     const outcome = yield* this.#runAgent(
       node,
-      buildRouterInvocationRequest(node, this.#buildContext()),
+      buildRouterInvocationRequest(node, this.#buildContext(node)),
     );
 
     if (!outcome.ok) return outcome;
@@ -684,12 +825,28 @@ export class Scheduler {
     return { ...outcome, routerNext: Scheduler.#extractRouterNext(outcome.output, node) };
   }
 
-  #buildContext(): InvocationBuildContext {
+  /**
+   * The session a node is to continue: the one it was interrupted in when it is being re-entered,
+   * or its last one when the node keeps its context. A node that simply runs again — the usual
+   * case, and every iteration of a loop — continues nothing.
+   */
+  #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
+    const active = this.#state.activeSessionOf(node.id);
+
+    if (active !== undefined) return active;
+
+    if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
+
+    return this.#state.lastSessionOf(node.id);
+  }
+
+  #buildContext(node: AgentNode | RouterNode): InvocationBuildContext {
     return {
       agents: this.#context.agents,
       tools: this.#context.tools,
       config: this.#context.config,
       template: this.#state.templateContext(),
+      sessionId: this.#sessionIdFor(node),
       addDirs: this.#context.addDirs,
       clarify: this.#context.clarifyLaunch,
     };

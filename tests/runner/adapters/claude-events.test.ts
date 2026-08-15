@@ -50,6 +50,7 @@ describe('mapClaudeStream', () => {
     ]);
 
     expect(events).toEqual([
+      { type: EventType.NodeSession, nodeId: 'n1', sessionId: 'sess-9' },
       { type: EventType.NodeThinking, nodeId: 'n1', text: 'hmm' },
       { type: EventType.NodeToken, nodeId: 'n1', text: 'Reading files' },
       { type: EventType.NodeToolUse, nodeId: 'n1', tool: 'Read', input: { path: 'a.ts' } },

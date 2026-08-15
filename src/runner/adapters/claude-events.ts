@@ -82,6 +82,8 @@ export async function* mapClaudeStream(
     const init = INIT_LINE.safeParse(line);
     if (init.success && init.data.session_id !== undefined) {
       summary.sessionId = init.data.session_id;
+
+      yield { type: EventType.NodeSession, nodeId, sessionId: init.data.session_id };
     }
   }
 

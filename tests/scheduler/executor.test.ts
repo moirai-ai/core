@@ -6,8 +6,21 @@ import {
 } from '../../src/agents/model.js';
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
-import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
 import {
+  BinarySource,
+  type CliAdapter,
+  type InvocationRequest,
+  type RunSummary,
+  SessionMode,
+} from '../../src/runner/adapter.js';
+import {
+  RUN_SNAPSHOT_SCHEMA,
+  type RunSnapshot,
+  SNAPSHOT_VERSION,
+} from '../../src/history/model.js';
+import { type RunStore } from '../../src/history/store.js';
+import {
+  EdgeSignal,
   EventType,
   type JsonValue,
   type MoiraiEvent,
@@ -42,6 +55,23 @@ function fakeAdapter(reply: Reply): CliAdapter {
       calls.set(nodeId, call);
 
       return { isError: false, usd: 0, output: null, ...reply(nodeId, call) };
+    },
+  };
+}
+
+/** An adapter that keeps the requests it was called with and announces a session each run. */
+function recordingAdapter(requests: InvocationRequest[]): CliAdapter {
+  return {
+    ...fakeAdapter(() => ({})),
+    async *run(
+      nodeId: string,
+      request: InvocationRequest,
+    ): AsyncGenerator<MoiraiEvent, RunSummary> {
+      requests.push(request);
+
+      yield { type: EventType.NodeSession, nodeId, sessionId: `sess-${requests.length}` };
+
+      return { isError: false, usd: 0, output: { n: requests.length } };
     },
   };
 }
@@ -235,6 +265,46 @@ class PausingControl implements RunControl {
   }
 }
 
+/** A run store kept in memory, standing in for the file-backed one. */
+class MemoryRunStore implements RunStore {
+  readonly events: MoiraiEvent[] = [];
+  readonly snapshots: RunSnapshot[] = [];
+  closed = false;
+
+  append(event: MoiraiEvent): Promise<void> {
+    this.events.push(event);
+
+    return Promise.resolve();
+  }
+
+  save(snapshot: RunSnapshot): Promise<void> {
+    this.snapshots.push(RUN_SNAPSHOT_SCHEMA.parse(snapshot));
+
+    return Promise.resolve();
+  }
+
+  close(): Promise<void> {
+    this.closed = true;
+
+    return Promise.resolve();
+  }
+}
+
+function snapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
+  return RUN_SNAPSHOT_SCHEMA.parse({
+    version: SNAPSHOT_VERSION,
+    runId: 'run-1',
+    flowId: 'f',
+    vars: {},
+    nodes: {},
+    signals: {},
+    pauses: [],
+    sessions: [],
+    totals: { usd: 0, ms: 0, nodes: 0 },
+    ...overrides,
+  });
+}
+
 function edge(from: string, to: string): unknown {
   return { id: `${from}-${to}`, from, to, kind: EdgeKind.Always };
 }
@@ -345,6 +415,63 @@ describe('Scheduler.execute', () => {
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(runningCount(events, 'work')).toBe(3);
     expect(result.outputs.work).toEqual({ n: 3 });
+  });
+
+  it('starts every loop iteration on a session of its own', async () => {
+    const requests: InvocationRequest[] = [];
+
+    const { result } = await drive(
+      flow({
+        entry: ['work'],
+        nodes: [agentNode('work')],
+        edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
+      }),
+      recordingAdapter(requests),
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.session?.id)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('carries a session across iterations for a node that keeps its context', async () => {
+    const requests: InvocationRequest[] = [];
+
+    await drive(
+      flow({
+        entry: ['work'],
+        nodes: [agentNode('work', { keepContext: true })],
+        edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
+      }),
+      recordingAdapter(requests),
+    );
+
+    expect(requests.map((request) => request.session?.id)).toEqual([undefined, 'sess-1', 'sess-2']);
+  });
+
+  it('re-enters an interrupted node in the session it was left in', async () => {
+    const requests: InvocationRequest[] = [];
+
+    await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      recordingAdapter(requests),
+      {
+        snapshot: snapshot({
+          nodes: { a: { state: NodeState.Running, iteration: 1, activeSessionId: 'sess-9' } },
+          sessions: ['sess-9'],
+        }),
+      },
+    );
+
+    expect(requests[0]?.session).toEqual({
+      mode: SessionMode.Resume,
+      id: 'sess-9',
+      persist: true,
+    });
   });
 
   it('fails a node that loops past the iteration guard', async () => {
@@ -647,6 +774,186 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Canceled);
     expect(runningCount(events, 'a')).toBe(0);
+  });
+
+  it('records every event and checkpoints the states a run passes through', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 0.5 }));
+    const store = new MemoryRunStore();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { store },
+    );
+    const checkpoint = store.snapshots.at(-1);
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(store.events).toEqual(events);
+    expect(checkpoint?.nodes).toEqual({
+      a: { state: NodeState.Succeeded, iteration: 1, output: { node: 'a' } },
+      b: { state: NodeState.Succeeded, iteration: 1, output: { node: 'b' } },
+    });
+    expect(checkpoint?.signals).toEqual({ 'a-b': EdgeSignal.Fire });
+    expect(checkpoint?.totals).toEqual({ usd: 1, ms: 0, nodes: 2 });
+  });
+
+  it('checkpoints the session a node announces while it is still running', async () => {
+    const store = new MemoryRunStore();
+    const adapter: CliAdapter = {
+      ...fakeAdapter(() => ({})),
+      async *run(nodeId: string): AsyncGenerator<MoiraiEvent, RunSummary> {
+        yield { type: EventType.NodeSession, nodeId, sessionId: 'sess-1' };
+
+        return { isError: false, usd: 0, output: null };
+      },
+    };
+
+    await drive(flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }), adapter, { store });
+
+    expect(
+      store.snapshots.some(
+        (taken) =>
+          taken.nodes.a?.state === NodeState.Running && taken.nodes.a.activeSessionId === 'sess-1',
+      ),
+    ).toBe(true);
+    expect(store.snapshots.at(-1)?.nodes.a).toEqual({
+      state: NodeState.Succeeded,
+      iteration: 1,
+      output: null,
+      lastSessionId: 'sess-1',
+    });
+    expect(store.snapshots.at(-1)?.sessions).toEqual(['sess-1']);
+  });
+
+  it('checkpoints the pauses a run is holding', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+    const store = new MemoryRunStore();
+
+    await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { control, store },
+      (event) => {
+        if (event.type === EventType.RunStarted) control.pause({ nodeId: 'b', reason: 'hold b' });
+
+        if (event.type === EventType.RunPaused) control.resume({ nodeId: 'b' });
+      },
+    );
+
+    const held = store.snapshots.find((taken) => taken.pauses.length > 0);
+
+    expect(held?.pauses).toEqual([{ nodeId: 'b', reason: 'hold b' }]);
+    expect(store.snapshots.at(-1)?.pauses).toEqual([]);
+  });
+
+  it('resumes from the checkpoint a finished run wrote, re-running nothing', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id } }));
+    const store = new MemoryRunStore();
+    const twoNodes = flow({
+      entry: ['a'],
+      nodes: [agentNode('a'), agentNode('b')],
+      edges: [edge('a', 'b')],
+    });
+
+    await drive(twoNodes, adapter, { store });
+
+    const { events, result } = await drive(twoNodes, adapter, {
+      snapshot: store.snapshots.at(-1),
+    });
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
+    expect(events.some((event) => event.type === EventType.NodeStateChanged)).toBe(false);
+  });
+
+  it('picks a checkpointed run up without re-running what finished', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 1 }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      {
+        snapshot: snapshot({
+          nodes: {
+            a: { state: NodeState.Succeeded, iteration: 1, output: { node: 'a' } },
+            b: { state: NodeState.Pending, iteration: 0 },
+          },
+          signals: { 'a-b': EdgeSignal.Fire },
+          totals: { usd: 1, ms: 40, nodes: 1 },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(0);
+    expect(runningCount(events, 'b')).toBe(1);
+    expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
+    expect(result.totals).toEqual({ usd: 2, ms: 40, nodes: 2 });
+  });
+
+  it('re-enters a node left running, keeping the iteration it was in', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      {
+        snapshot: snapshot({
+          nodes: { a: { state: NodeState.Running, iteration: 2, activeSessionId: 'sess-1' } },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(
+      events.find((event) => event.type === EventType.NodeStateChanged && event.nodeId === 'a'),
+    ).toEqual({
+      type: EventType.NodeStateChanged,
+      nodeId: 'a',
+      state: NodeState.Running,
+      iteration: 2,
+    });
+  });
+
+  it('re-announces an approval a checkpointed run was waiting on', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a', { approval: { required: true } }), agentNode('b')],
+        edges: [edge('a', 'b')],
+      }),
+      adapter,
+      {
+        control: decidingControl(true),
+        snapshot: snapshot({
+          nodes: {
+            a: { state: NodeState.AwaitingApproval, iteration: 1, output: { reviewed: true } },
+            b: { state: NodeState.Pending, iteration: 0 },
+          },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(0);
+    expect(events.some((event) => event.type === EventType.NodeApprovalRequest)).toBe(true);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+  });
+
+  it('starts an entry node a checkpoint never got to', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { snapshot: snapshot({ nodes: { a: { state: NodeState.Pending, iteration: 0 } } }) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(1);
   });
 
   it('fails an approval-gated node when no control channel is provided', async () => {

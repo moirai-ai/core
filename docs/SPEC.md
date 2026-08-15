@@ -14,9 +14,9 @@ Human-authored config is **YAML**; machine-written run logs are JSON/JSONL.
 - A **run** (domain name: **thread**) is one execution of a flow, identified by `runId`.
 - Every node produces a **structured output** validated against its `outputSchema`.
   Outputs are stored in run-state and referenced by downstream nodes and edge conditions.
-- Node contexts are **isolated**: each agent node is a fresh `claude` session by default;
-  data crosses nodes only through run-state (templated into prompts), never via shared
-  conversation context.
+- Node contexts are **isolated**: each agent node run is a fresh `claude` session by default —
+  across nodes, and across iterations of the same node (see 12.2) — so data travels only
+  through run-state (templated into prompts), never via shared conversation context.
 - Parallel branches fan out; joins **wait for all** incoming branches (barrier).
 
 ---
@@ -161,7 +161,7 @@ systemPrompt:
   text: You are a senior reviewer.
 tools: [execute_sql] # subset of the agent's available tools
 prompt: Review {{outputs.implement.diff}} against {{outputs.plan.spec}}.
-session: fresh # fresh | resume
+keepContext: false # keep the node's context between iterations (default false)
 interaction:
   clarify: true # attach the `ask_user` MCP bridge (see section 8.1)
 guards:
@@ -337,8 +337,9 @@ all. Node lifecycle states are untouched — a pause is run-level bookkeeping, n
 | `guards.maxBudgetUsd`          | `--max-budget-usd <n>`                                                                       |
 | `guards.maxTurns`              | `--max-turns <n>`                                                                            |
 | `outputSchema`                 | `--json-schema '<schema>'` -> read `structured_output`                                       |
-| `session: fresh`               | new session (+ `--no-session-persistence` only when `resume.enabled` is off, see 12.1)       |
-| `session: resume`              | `--resume <sessionId>`                                                                       |
+| `keepContext: false` (default) | a new session each run (see 12.2)                                                            |
+| `keepContext: true`            | `--resume <sessionId>` — the node's own last session                                         |
+| `resume.enabled: false`        | `--no-session-persistence` (see 12.1)                                                        |
 | always                         | `--output-format stream-json --verbose`, `--permission-mode <mode>`, `--add-dir <workspace>` |
 
 ---
@@ -387,6 +388,7 @@ JSON-RPC notifications). One protocol, two consumers.
 | `node.thinking`                    | `{ nodeId, text }`                                                      |
 | `node.output`                      | `{ nodeId, output }`                                                    |
 | `node.cost`                        | `{ nodeId, usd, usage }`                                                |
+| `node.session`                     | `{ nodeId, sessionId }` — announced as the node's session opens         |
 | `node.question`                    | `{ nodeId, prompt, options?, allowFreeform }` -> reply via `run.answer` |
 | `node.approvalRequest`             | `{ nodeId, message, output }` -> reply via `run.approve/reject`         |
 | `run.paused` / `run.resumed`       | `{ nodeId?, reason }` (no `nodeId` = the whole run, see 8.3)            |
@@ -452,6 +454,22 @@ releases it. Nodes are picked up by the state they were checkpointed in:
 
 This is why `--no-session-persistence` is tied to `resume.enabled` (section 9): a run whose
 sessions were never persisted cannot re-enter its nodes, only restart them.
+
+### 12.2 Node context between runs
+
+A node's session lives exactly as long as the node is in flight. Reaching a terminal state —
+`succeeded`, `failed`, `skipped`, `canceled` — scratches it, so a node reached again starts with
+a clean context and cannot read what a previous run of itself said. That is what a loop like
+`… -> write code -> … -> write code` needs: each iteration argues from the flow's state, not from
+the transcript of the last one.
+
+Two things deliberately survive: a node that sets `keepContext: true` continues its own last
+session, and a node being re-entered after an interruption continues the session it was cut off
+in (section 12.1) — that is the same run of the node, not a new one. Node **outputs** are never
+cleared by a new iteration; loop conditions are written against them.
+
+Every session a run opens is recorded in its checkpoint, so tearing a run's history down can
+clean up the persisted sessions it left behind.
 
 ---
 

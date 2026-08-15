@@ -29,6 +29,15 @@ export enum NodeState {
   Canceled = 'canceled',
 }
 
+/**
+ * Whether an edge delivered a run token or a skip token to its target. Part of a run's persisted
+ * state: the signals a run collected are what its wait-all joins and loop re-arms are rebuilt from.
+ */
+export enum EdgeSignal {
+  Fire = 'fire',
+  Skip = 'skip',
+}
+
 /** Terminal status of a finished run. */
 export enum RunStatus {
   Succeeded = 'succeeded',
@@ -46,6 +55,7 @@ export enum EventType {
   NodeThinking = 'node.thinking',
   NodeOutput = 'node.output',
   NodeCost = 'node.cost',
+  NodeSession = 'node.session',
   NodeQuestion = 'node.question',
   NodeApprovalRequest = 'node.approvalRequest',
   RunPaused = 'run.paused',
@@ -81,6 +91,7 @@ export type MoiraiEvent =
   | { type: EventType.NodeThinking; nodeId: string; text: string }
   | { type: EventType.NodeOutput; nodeId: string; output: JsonValue }
   | { type: EventType.NodeCost; nodeId: string; usd: number; usage: Usage }
+  | { type: EventType.NodeSession; nodeId: string; sessionId: string }
   | {
       type: EventType.NodeQuestion;
       nodeId: string;

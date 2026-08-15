@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SocketClarifyBridge } from '../clarify/socket-bridge.js';
 import { NodeType } from '../flows/model.js';
+import { type RunSnapshot } from '../history/model.js';
 import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
 import {
   type ApprovalDecision,
@@ -52,12 +53,15 @@ export class Run implements RunControl {
     if (context.signal !== undefined) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
     }
+
+    if (context.snapshot !== undefined) this.#rehydratePauses(context.snapshot);
   }
 
   /**
    * Run the flow to completion, streaming its events to `events()` consumers along the way. When
    * any node clarifies, a {@link SocketClarifyBridge} is started for the run and torn down at the
-   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller.
+   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller. A
+   * store given to the run is flushed and closed once the run ends.
    */
   async start(): Promise<RunResult> {
     // An injected bridge is owned by the caller; a self-managed one is started and closed here.
@@ -94,6 +98,8 @@ export class Run implements RunControl {
       this.#wake();
 
       if (owned !== undefined) await owned.close();
+
+      await this.#baseContext.store?.close();
     }
   }
 
@@ -235,6 +241,21 @@ export class Run implements RunControl {
         },
       }),
     };
+  }
+
+  /**
+   * Bring a checkpointed run back held: the whole run is paused, keeping its own pause reason when
+   * it had one, and every node it was holding is held again. One `resume()` releases the run, so
+   * picking a run up after an interruption is the same move as lifting an ordinary pause.
+   */
+  #rehydratePauses(snapshot: RunSnapshot): void {
+    const runPause = snapshot.pauses.find((pause) => pause.nodeId === undefined);
+
+    this.pause({ reason: runPause?.reason ?? 'resumed from checkpoint' });
+
+    for (const pause of snapshot.pauses) {
+      if (pause.nodeId !== undefined) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
+    }
   }
 
   #needsClarify(): boolean {
