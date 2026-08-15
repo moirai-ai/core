@@ -1,7 +1,7 @@
 # Moirai — Core Specification (v0)
 
 The engine that drives the `claude` CLI across a graph of nodes. This document is the
-contract shared by `@moirai/core`, `@moirai/cli`, and `@moirai/vscode-extension`.
+contract shared by `@moirai-ai/core`, `@moirai-ai/cli`, and `@moirai-ai/vscode-extension`.
 
 Human-authored config is **YAML**; machine-written run logs are JSON/JSONL.
 
@@ -335,22 +335,22 @@ Together these cover the two required scenarios:
 ## 10. Architecture & transport (D: option 2)
 
 ```
-  @moirai/cli  ── imports ──►  @moirai/core  (library)
+  @moirai-ai/cli  ── imports ──►  @moirai-ai/core  (library)
                                     ▲
-  @moirai/vscode-extension ──JSON-RPC 2.0 (stdio)──►  moirai-engine  (core's server bin)
+  @moirai-ai/vscode-extension ──JSON-RPC 2.0 (stdio)──►  moirai-engine  (core's server bin)
                                     │
                             spawns `claude` per agent node
                                     │
                        claude spawns `moirai-ask` (MCP) ──IPC socket──► core
 ```
 
-- `@moirai/core` — the engine library (modules **config / graph / scheduler / routing /
+- `@moirai-ai/core` — the engine library (modules **config / graph / scheduler / routing /
   lifecycle / runner / state**) plus two bins:
   - **`moirai-engine`** — a JSON-RPC 2.0 stdio server (LSP-style, `vscode-jsonrpc`).
   - **`moirai-ask`** — the private MCP bridge for `ask_user` (section 8.1).
-- `@moirai/cli` — imports core in-process; renders events in the terminal; prompts for
+- `@moirai-ai/cli` — imports core in-process; renders events in the terminal; prompts for
   answers/approvals.
-- `@moirai/vscode-extension` — JSON-RPC client of `moirai-engine`; renders the canvas and
+- `@moirai-ai/vscode-extension` — JSON-RPC client of `moirai-engine`; renders the canvas and
   the question/approval panels.
 - Events are always also appended to `events.jsonl`, regardless of transport.
 
@@ -384,7 +384,7 @@ JSON-RPC notifications). One protocol, two consumers.
 
 ---
 
-## 12. Public `@moirai/core` API (TypeScript surface)
+## 12. Public `@moirai-ai/core` API (TypeScript surface)
 
 ```ts
 loadConfig(dir: string): MoiraiConfig
