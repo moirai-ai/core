@@ -4,10 +4,27 @@ import { MoiraiError } from '../error.js';
 import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
 import { type InvocationGuards, type InvocationRequest } from '../runner/adapter.js';
 import { renderTemplate, type TemplateContext } from '../templating/render.js';
-import { resolveAttachedTools, type ToolDefinition } from '../tools/index.js';
+import {
+  McpTransport,
+  type McpServerConfig,
+  resolveAttachedTools,
+  type ToolDefinition,
+} from '../tools/index.js';
 
 /** Thrown when a node cannot be turned into a runnable invocation (e.g. its agent is undefined). */
 export class InvocationError extends MoiraiError {}
+
+/** How to launch the `moirai-ask` MCP bridge for a node with `interaction.clarify`. */
+export interface ClarifyLaunch {
+  /** The unix socket the bridge server (`moirai-ask`) connects back to, via `MOIRAI_IPC`. */
+  socketPath: string;
+  command: string;
+  args: readonly string[];
+}
+
+/** The MCP server name and tool the clarify bridge exposes. */
+const CLARIFY_SERVER = 'moirai';
+const CLARIFY_TOOL = `mcp__${CLARIFY_SERVER}__ask_user`;
 
 /** Everything the caller needs to turn a node into an invocation: registries, config, run-state. */
 export interface InvocationBuildContext {
@@ -18,6 +35,8 @@ export interface InvocationBuildContext {
   template: TemplateContext;
   /** Workspace directories exposed to the CLI via `--add-dir`. */
   addDirs?: readonly string[];
+  /** When set, `interaction.clarify` nodes get the `moirai-ask` bridge injected. */
+  clarify?: ClarifyLaunch;
 }
 
 /**
@@ -37,6 +56,18 @@ export function buildInvocationRequest(
   }
 
   const attached = resolveAttachedTools(node.tools ?? [], agent, context.tools);
+  const allowedTools = [...attached.allowedTools];
+  const mcpServers: Record<string, McpServerConfig> = { ...attached.mcpConfig?.mcpServers };
+
+  if (node.interaction?.clarify === true && context.clarify !== undefined) {
+    allowedTools.push(CLARIFY_TOOL);
+    mcpServers[CLARIFY_SERVER] = {
+      type: McpTransport.Stdio,
+      command: context.clarify.command,
+      args: context.clarify.args,
+      env: { MOIRAI_IPC: context.clarify.socketPath, MOIRAI_NODE: node.id },
+    };
+  }
 
   const request: InvocationRequest = {
     prompt: renderTemplate(node.prompt, context.template),
@@ -50,9 +81,9 @@ export function buildInvocationRequest(
 
   if (node.systemPrompt !== undefined) request.systemPrompt = node.systemPrompt;
 
-  if (attached.allowedTools.length > 0) request.allowedTools = attached.allowedTools;
+  if (allowedTools.length > 0) request.allowedTools = allowedTools;
 
-  if (attached.mcpConfig !== undefined) request.mcpConfig = attached.mcpConfig;
+  if (Object.keys(mcpServers).length > 0) request.mcpConfig = { mcpServers };
 
   if (node.session !== undefined) request.session = { mode: node.session };
 

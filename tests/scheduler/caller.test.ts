@@ -128,6 +128,64 @@ describe('buildInvocationRequest', () => {
       buildInvocationRequest(agentNode({ id: 'impl', prompt: 'Go', agent: 'ghost' }), context()),
     ).toThrow(InvocationError);
   });
+
+  it('injects the ask_user bridge when the node clarifies and a launch is configured', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go', interaction: { clarify: true } }),
+      context({ clarify: { socketPath: '/tmp/moirai.sock', command: 'node', args: ['ask.js'] } }),
+    );
+
+    expect(request.allowedTools).toEqual(['mcp__moirai__ask_user']);
+    expect(request.mcpConfig).toEqual({
+      mcpServers: {
+        moirai: {
+          type: McpTransport.Stdio,
+          command: 'node',
+          args: ['ask.js'],
+          env: { MOIRAI_IPC: '/tmp/moirai.sock', MOIRAI_NODE: 'impl' },
+        },
+      },
+    });
+  });
+
+  it('merges the clarify bridge alongside an attached MCP tool', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go', tools: ['execute_sql'], interaction: { clarify: true } }),
+      context({ clarify: { socketPath: '/tmp/moirai.sock', command: 'node', args: ['ask.js'] } }),
+    );
+
+    expect(request.allowedTools).toEqual(['mcp__sql__execute_sql', 'mcp__moirai__ask_user']);
+    expect(request.mcpConfig).toEqual({
+      mcpServers: {
+        sql: { type: McpTransport.Stdio, command: 'node', args: ['./sql.mjs'] },
+        moirai: {
+          type: McpTransport.Stdio,
+          command: 'node',
+          args: ['ask.js'],
+          env: { MOIRAI_IPC: '/tmp/moirai.sock', MOIRAI_NODE: 'impl' },
+        },
+      },
+    });
+  });
+
+  it('does not inject the bridge when no clarify launch is configured', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go', interaction: { clarify: true } }),
+      context(),
+    );
+
+    expect(request.allowedTools).toBeUndefined();
+    expect(request.mcpConfig).toBeUndefined();
+  });
+
+  it('does not inject the bridge when the node does not clarify', () => {
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go' }),
+      context({ clarify: { socketPath: '/tmp/moirai.sock', command: 'node', args: ['ask.js'] } }),
+    );
+
+    expect(request.mcpConfig).toBeUndefined();
+  });
 });
 
 function routerNode(input: Record<string, unknown>): RouterNode {
