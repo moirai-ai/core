@@ -48,8 +48,7 @@
     "format": "prettier -c .",
     "format:fix": "prettier -w .",
     "typecheck": "tsc --noEmit --incremental false",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "prepare": "husky"
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
