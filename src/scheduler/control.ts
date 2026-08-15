@@ -37,11 +37,29 @@ export interface ClarifyBridge {
 }
 
 /**
- * The port through which the executor obtains human decisions and answers. It requests each and
- * awaits a promise, so the run keeps scheduling other nodes while one node waits. The public `Run`
- * object implements this port; tests supply a fake.
+ * A pause raised on a run: the node it holds — the whole run when absent — why it was raised, and
+ * a promise settling with the reason it was lifted. The promise is created together with the
+ * pause, so a resume can never arrive unobserved.
+ */
+export interface PendingPause {
+  nodeId?: string;
+  reason: string;
+  resumed: Promise<string>;
+}
+
+/**
+ * The port through which the executor obtains human decisions, answers, and pauses. It requests
+ * each and awaits a promise, so the run keeps scheduling other nodes while one node waits. The
+ * public `Run` object implements this port; tests supply a fake.
  */
 export interface RunControl {
   requestApproval(request: ApprovalRequest): Promise<ApprovalDecision>;
   requestAnswer(question: ClarifyQuestion): Promise<JsonValue>;
+
+  /**
+   * The pauses raised on the run, streamed in the order they were raised so that several held
+   * nodes queue up rather than overwrite one another. A control channel that cannot pause omits
+   * it, and the run then never suspends.
+   */
+  pauses?(): AsyncIterable<PendingPause>;
 }
