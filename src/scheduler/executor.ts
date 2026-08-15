@@ -9,6 +9,7 @@ import {
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
+import { type RunSnapshot } from '../history/model.js';
 import { evaluateCondition } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { type Spawner } from '../runner/process.js';
@@ -50,6 +51,8 @@ export interface ExecutionContext {
   runId: string;
   input?: JsonValue;
   vars?: Record<string, VarValue>;
+  /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
+  snapshot?: RunSnapshot;
   addDirs?: readonly string[];
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
@@ -127,19 +130,32 @@ export class Scheduler {
   #runPause: PendingPause | undefined;
   #pauseWait: Promise<LoopSignal> | undefined;
 
-  // Running tallies and terminal flags.
-  #totalUsd = 0;
-  #succeededCount = 0;
+  // Running tallies and terminal flags; a resumed run carries the ones it had already run up.
+  readonly #elapsedBefore: number;
+  #totalUsd: number;
+  #succeededCount: number;
   #failed = false;
   #stopped = false;
 
   constructor(context: ExecutionContext) {
+    const { snapshot } = context;
+
     this.#context = context;
     this.#graph = new FlowGraph(context.flow);
-    this.#state = new RunState(context.flow, { vars: context.vars, input: context.input });
+    this.#state =
+      snapshot === undefined
+        ? new RunState(context.flow, { vars: context.vars, input: context.input })
+        : RunState.restore(context.flow, snapshot);
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
     this.#now = context.now ?? (() => Date.now());
     this.#pauseStream = context.control?.pauses?.()[Symbol.asyncIterator]();
+    this.#elapsedBefore = snapshot?.totals.ms ?? 0;
+    this.#totalUsd = snapshot?.totals.usd ?? 0;
+    this.#succeededCount = snapshot?.totals.nodes ?? 0;
+
+    for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
+      this.#signals.set(edgeId, signal);
+    }
 
     this.#watchPauses();
   }
@@ -162,7 +178,11 @@ export class Scheduler {
     let questionNext = questions !== undefined ? Scheduler.#primeQuestion(questions) : undefined;
 
     try {
-      for (const entryId of this.#graph.entry) yield* this.#begin(entryId);
+      if (this.#context.snapshot === undefined) {
+        for (const entryId of this.#graph.entry) yield* this.#beginIteration(entryId);
+      } else {
+        yield* this.#pickUpCheckpoint();
+      }
 
       while (this.#hasPendingWork()) {
         const waits = [...this.#resumeWaits.values()];
@@ -252,7 +272,7 @@ export class Scheduler {
     const status = this.#statusOf();
     const totals: RunTotals = {
       usd: this.#totalUsd,
-      ms: this.#now() - startedAt,
+      ms: this.#elapsedBefore + (this.#now() - startedAt),
       nodes: this.#succeededCount,
     };
 
@@ -347,14 +367,55 @@ export class Scheduler {
     }
   }
 
-  /** Begin running a node: advance its iteration, spawn its generator, and announce `Running`. */
+  /**
+   * Pick a checkpointed run back up: re-enter what it left unfinished, re-announce the approvals it
+   * was waiting on, and re-check the nodes whose turn the restored edge signals say has come.
+   */
+  *#pickUpCheckpoint(): Generator<MoiraiEvent> {
+    for (const [nodeId, node] of this.#graph.nodes) {
+      const state = this.#state.stateOf(nodeId);
+
+      if (state === NodeState.Running || state === NodeState.AwaitingInput) {
+        yield* this.#begin(nodeId);
+        continue;
+      }
+
+      if (state === NodeState.AwaitingApproval) {
+        const output = this.#state.outputOf(nodeId) ?? null;
+
+        yield* this.#requestApproval(nodeId, node, { ok: true, output, usd: 0 });
+        continue;
+      }
+
+      if (state !== NodeState.Pending) continue;
+
+      if (this.#graph.entry.includes(nodeId)) {
+        yield* this.#beginIteration(nodeId);
+        continue;
+      }
+
+      yield* this.#maybeBeginForward(nodeId);
+      yield* this.#maybeReArm(nodeId);
+    }
+  }
+
+  /** Begin a node's next iteration. */
+  *#beginIteration(nodeId: string): Generator<MoiraiEvent> {
+    this.#state.enterIteration(nodeId);
+
+    yield* this.#begin(nodeId);
+  }
+
+  /**
+   * Start a node in the iteration it already stands in, announcing `Running` — or, when a pause
+   * holds it, keep the start back until that pause lifts.
+   */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
     if (this.#isPaused(nodeId)) {
       this.#deferredStarts.add(nodeId);
       return;
     }
 
-    this.#state.enterIteration(nodeId);
     this.#running.set(nodeId, this.#runNode(nodeId));
     this.#prime(nodeId);
 
@@ -556,7 +617,7 @@ export class Scheduler {
 
     const fires = incoming.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
 
-    yield* fires ? this.#begin(nodeId) : this.#skip(nodeId);
+    yield* fires ? this.#beginIteration(nodeId) : this.#skip(nodeId);
   }
 
   /** Mark a node skipped and propagate a skip token along every outgoing edge. */
@@ -595,7 +656,7 @@ export class Scheduler {
     }
 
     this.#resetLoop(headerId, backEdges);
-    yield* this.#begin(headerId);
+    yield* this.#beginIteration(headerId);
   }
 
   /** Reset every node and internal edge of the loop(s) closed by `backEdges` for a fresh iteration. */

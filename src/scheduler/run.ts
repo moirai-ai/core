@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { SocketClarifyBridge } from '../clarify/socket-bridge.js';
 import { NodeType } from '../flows/model.js';
+import { type RunSnapshot } from '../history/model.js';
 import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
 import {
   type ApprovalDecision,
@@ -52,6 +53,8 @@ export class Run implements RunControl {
     if (context.signal !== undefined) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
     }
+
+    if (context.snapshot !== undefined) this.#rehydratePauses(context.snapshot);
   }
 
   /**
@@ -235,6 +238,21 @@ export class Run implements RunControl {
         },
       }),
     };
+  }
+
+  /**
+   * Bring a checkpointed run back held: the whole run is paused, keeping its own pause reason when
+   * it had one, and every node it was holding is held again. One `resume()` releases the run, so
+   * picking a run up after an interruption is the same move as lifting an ordinary pause.
+   */
+  #rehydratePauses(snapshot: RunSnapshot): void {
+    const runPause = snapshot.pauses.find((pause) => pause.nodeId === undefined);
+
+    this.pause({ reason: runPause?.reason ?? 'resumed from checkpoint' });
+
+    for (const pause of snapshot.pauses) {
+      if (pause.nodeId !== undefined) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
+    }
   }
 
   #needsClarify(): boolean {

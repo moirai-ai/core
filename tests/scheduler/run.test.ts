@@ -20,8 +20,13 @@ import {
   RunStatus,
 } from '../../src/runs/model.js';
 import { askOverSocket } from '../../src/clarify/ask-client.js';
+import {
+  RUN_SNAPSHOT_SCHEMA,
+  type RunSnapshot,
+  SNAPSHOT_VERSION,
+} from '../../src/history/model.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
-import { type RunResult } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult } from '../../src/scheduler/executor.js';
 import { Run } from '../../src/scheduler/run.js';
 
 function clarifySocketPath(request: InvocationRequest): string {
@@ -87,9 +92,28 @@ function linearFlow(): Flow {
   });
 }
 
+function checkpoint(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
+  return RUN_SNAPSHOT_SCHEMA.parse({
+    version: SNAPSHOT_VERSION,
+    runId: 'run-1',
+    flowId: 'f',
+    vars: {},
+    nodes: {
+      a: { state: NodeState.Pending, iteration: 0 },
+      b: { state: NodeState.Pending, iteration: 0 },
+    },
+    signals: {},
+    pauses: [],
+    sessions: [],
+    totals: { usd: 0, ms: 0, nodes: 0 },
+    ...overrides,
+  });
+}
+
 async function driveRun(
   react: (run: Run, event: MoiraiEvent) => void,
   flow: Flow = gatedFlow(),
+  extra: Partial<ExecutionContext> = {},
 ): Promise<{ events: MoiraiEvent[]; result: RunResult; run: Run }> {
   const run = new Run({
     flow,
@@ -99,6 +123,7 @@ async function driveRun(
     runId: 'run-1',
     getAdapter: () => fakeAdapter(),
     now: () => 0,
+    ...extra,
   });
   const events: MoiraiEvent[] = [];
   const collecting = (async () => {
@@ -231,6 +256,53 @@ describe('Run', () => {
       { type: EventType.RunPaused, nodeId: undefined, reason: 'paused by request' },
     ]);
     expect(started).toBeGreaterThan(resumed);
+  });
+
+  it('brings a checkpointed run back held until it is resumed', async () => {
+    const { events, result } = await driveRun(
+      (run, event) => {
+        if (event.type === EventType.RunPaused) run.resume();
+      },
+      linearFlow(),
+      { snapshot: checkpoint() },
+    );
+
+    const resumed = events.findIndex((event) => event.type === EventType.RunResumed);
+    const started = events.findIndex(
+      (event) =>
+        event.type === EventType.NodeStateChanged &&
+        event.nodeId === 'a' &&
+        event.state === NodeState.Running,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: undefined, reason: 'resumed from checkpoint' },
+    ]);
+    expect(started).toBeGreaterThan(resumed);
+  });
+
+  it('re-raises the pauses a checkpoint was holding', async () => {
+    const { events, result } = await driveRun(
+      (run, event) => {
+        if (event.type !== EventType.RunPaused) return;
+
+        run.resume({ nodeId: event.nodeId, reason: 'carry on' });
+      },
+      linearFlow(),
+      {
+        snapshot: checkpoint({
+          pauses: [{ reason: 'inspecting the run' }, { nodeId: 'b', reason: 'holding b' }],
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: undefined, reason: 'inspecting the run' },
+      { type: EventType.RunPaused, nodeId: 'b', reason: 'holding b' },
+    ]);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
   });
 
   it('lifts a pause when the run is canceled', async () => {

@@ -8,6 +8,12 @@ import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
 import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
 import {
+  RUN_SNAPSHOT_SCHEMA,
+  type RunSnapshot,
+  SNAPSHOT_VERSION,
+} from '../../src/history/model.js';
+import {
+  EdgeSignal,
   EventType,
   type JsonValue,
   type MoiraiEvent,
@@ -233,6 +239,21 @@ class PausingControl implements RunControl {
     this.#resumes.get(options.nodeId)?.(options.reason ?? 'resumed');
     this.#resumes.delete(options.nodeId);
   }
+}
+
+function snapshot(overrides: Partial<RunSnapshot> = {}): RunSnapshot {
+  return RUN_SNAPSHOT_SCHEMA.parse({
+    version: SNAPSHOT_VERSION,
+    runId: 'run-1',
+    flowId: 'f',
+    vars: {},
+    nodes: {},
+    signals: {},
+    pauses: [],
+    sessions: [],
+    totals: { usd: 0, ms: 0, nodes: 0 },
+    ...overrides,
+  });
 }
 
 function edge(from: string, to: string): unknown {
@@ -647,6 +668,95 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Canceled);
     expect(runningCount(events, 'a')).toBe(0);
+  });
+
+  it('picks a checkpointed run up without re-running what finished', async () => {
+    const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 1 }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      {
+        snapshot: snapshot({
+          nodes: {
+            a: { state: NodeState.Succeeded, iteration: 1, output: { node: 'a' } },
+            b: { state: NodeState.Pending, iteration: 0 },
+          },
+          signals: { 'a-b': EdgeSignal.Fire },
+          totals: { usd: 1, ms: 40, nodes: 1 },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(0);
+    expect(runningCount(events, 'b')).toBe(1);
+    expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
+    expect(result.totals).toEqual({ usd: 2, ms: 40, nodes: 2 });
+  });
+
+  it('re-enters a node left running, keeping the iteration it was in', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      {
+        snapshot: snapshot({
+          nodes: { a: { state: NodeState.Running, iteration: 2, activeSessionId: 'sess-1' } },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(
+      events.find((event) => event.type === EventType.NodeStateChanged && event.nodeId === 'a'),
+    ).toEqual({
+      type: EventType.NodeStateChanged,
+      nodeId: 'a',
+      state: NodeState.Running,
+      iteration: 2,
+    });
+  });
+
+  it('re-announces an approval a checkpointed run was waiting on', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a', { approval: { required: true } }), agentNode('b')],
+        edges: [edge('a', 'b')],
+      }),
+      adapter,
+      {
+        control: decidingControl(true),
+        snapshot: snapshot({
+          nodes: {
+            a: { state: NodeState.AwaitingApproval, iteration: 1, output: { reviewed: true } },
+            b: { state: NodeState.Pending, iteration: 0 },
+          },
+        }),
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(0);
+    expect(events.some((event) => event.type === EventType.NodeApprovalRequest)).toBe(true);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+  });
+
+  it('starts an entry node a checkpoint never got to', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { snapshot: snapshot({ nodes: { a: { state: NodeState.Pending, iteration: 0 } } }) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(1);
   });
 
   it('fails an approval-gated node when no control channel is provided', async () => {
