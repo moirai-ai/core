@@ -76,11 +76,23 @@ function gatedFlow(): Flow {
   });
 }
 
+function linearFlow(): Flow {
+  return FLOW_SCHEMA.parse({
+    version: 1,
+    id: 'f',
+    name: 'F',
+    entry: ['a'],
+    nodes: [agentNode('a'), agentNode('b')],
+    edges: [{ id: 'a-b', from: 'a', to: 'b', kind: EdgeKind.Always }],
+  });
+}
+
 async function driveRun(
   react: (run: Run, event: MoiraiEvent) => void,
+  flow: Flow = gatedFlow(),
 ): Promise<{ events: MoiraiEvent[]; result: RunResult; run: Run }> {
   const run = new Run({
-    flow: gatedFlow(),
+    flow,
     config: CONFIG_SCHEMA.parse({ version: 1 }),
     agents: new Map([['claude', agentDefinition]]),
     tools: new Map(),
@@ -146,6 +158,92 @@ describe('Run', () => {
     });
 
     expect(result.status).toBe(RunStatus.Canceled);
+    expect(finalStates(events).b).toBeUndefined();
+  });
+
+  it('holds the node a pause names until it is resumed', async () => {
+    const { events, result } = await driveRun((run, event) => {
+      if (event.type === EventType.RunStarted) run.pause({ nodeId: 'b', reason: 'hold b' });
+
+      if (
+        event.type === EventType.NodeStateChanged &&
+        event.nodeId === 'a' &&
+        event.state === NodeState.Succeeded
+      ) {
+        run.resume({ nodeId: 'b' });
+      }
+    }, linearFlow());
+
+    const resumed = events.findIndex((event) => event.type === EventType.RunResumed);
+    const started = events.findIndex(
+      (event) =>
+        event.type === EventType.NodeStateChanged &&
+        event.nodeId === 'b' &&
+        event.state === NodeState.Running,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: 'b', reason: 'hold b' },
+    ]);
+    expect(events.filter((event) => event.type === EventType.RunResumed)).toEqual([
+      { type: EventType.RunResumed, nodeId: 'b', reason: 'resumed by request' },
+    ]);
+    expect(started).toBeGreaterThan(resumed);
+  });
+
+  it('queues a pause raised before the run starts and ignores repeats', async () => {
+    const run = new Run({
+      flow: linearFlow(),
+      config: CONFIG_SCHEMA.parse({ version: 1 }),
+      agents: new Map([['claude', agentDefinition]]),
+      tools: new Map(),
+      runId: 'run-1',
+      getAdapter: () => fakeAdapter(),
+      now: () => 0,
+    });
+
+    run.pause();
+    run.pause({ reason: 'ignored, already paused' });
+    run.resume({ nodeId: 'a' });
+
+    const events: MoiraiEvent[] = [];
+    const collecting = (async () => {
+      for await (const event of run.events()) {
+        events.push(event);
+        if (event.type === EventType.RunPaused) run.resume();
+      }
+    })();
+    const result = await run.start();
+    await collecting;
+
+    const resumed = events.findIndex((event) => event.type === EventType.RunResumed);
+    const started = events.findIndex(
+      (event) =>
+        event.type === EventType.NodeStateChanged &&
+        event.nodeId === 'a' &&
+        event.state === NodeState.Running,
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: undefined, reason: 'paused by request' },
+    ]);
+    expect(started).toBeGreaterThan(resumed);
+  });
+
+  it('lifts a pause when the run is canceled', async () => {
+    const { events, result } = await driveRun((run, event) => {
+      if (event.type === EventType.RunStarted) run.pause();
+
+      if (event.type === EventType.RunPaused) run.cancel();
+    }, linearFlow());
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(events.filter((event) => event.type === EventType.RunResumed)).toEqual([
+      { type: EventType.RunResumed, nodeId: undefined, reason: 'run canceled' },
+    ]);
     expect(finalStates(events).b).toBeUndefined();
   });
 

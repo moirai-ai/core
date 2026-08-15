@@ -89,7 +89,7 @@ export type MoiraiEvent =
       allowFreeform: boolean;
     }
   | { type: EventType.NodeApprovalRequest; nodeId: string; message: string; output: JsonValue }
-  | { type: EventType.RunPaused; reason: string }
-  | { type: EventType.RunResumed; reason: string }
+  | { type: EventType.RunPaused; nodeId?: string; reason: string }
+  | { type: EventType.RunResumed; nodeId?: string; reason: string }
   | { type: EventType.RunFinished; status: RunStatus; totals: RunTotals }
   | { type: EventType.Error; nodeId?: string; message: string; cause?: string };

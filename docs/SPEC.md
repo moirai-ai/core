@@ -308,6 +308,17 @@ Together these cover the two required scenarios:
 1. reason -> ask -> wait -> answer -> continue (8.1)
 2. decide -> approve/reject -> route to next / stop (8.2)
 
+### 8.3 Pause — holding a node or the whole run
+
+`run.pause({ nodeId?, reason? })` holds one node; with no `nodeId` it holds every node of the
+run. A held node is dropped from the scheduler's race and any start owed to it is kept back,
+while every other branch keeps running — pausing one parallel branch never pauses the others.
+The node's own process is not signalled: it keeps going, but nothing pulls its stream, so its
+events are delivered, in order, once `run.resume({ nodeId?, reason? })` lifts the pause. Each
+pause is announced as its own `run.paused`, queued in the order raised, and lifted by its own
+`run.resumed`; a run cannot finish while any pause is in force, and `run.cancel()` lifts them
+all. Node lifecycle states are untouched — a pause is run-level bookkeeping, not a node state.
+
 ---
 
 ## 9. Agent node -> `claude` flag mapping
@@ -326,7 +337,7 @@ Together these cover the two required scenarios:
 | `guards.maxBudgetUsd`          | `--max-budget-usd <n>`                                                                       |
 | `guards.maxTurns`              | `--max-turns <n>`                                                                            |
 | `outputSchema`                 | `--json-schema '<schema>'` -> read `structured_output`                                       |
-| `session: fresh`               | new session (+ `--no-session-persistence` unless a resume is expected)                       |
+| `session: fresh`               | new session (+ `--no-session-persistence` only when `resume.enabled` is off, see 12.1)       |
 | `session: resume`              | `--resume <sessionId>`                                                                       |
 | always                         | `--output-format stream-json --verbose`, `--permission-mode <mode>`, `--add-dir <workspace>` |
 
@@ -378,7 +389,7 @@ JSON-RPC notifications). One protocol, two consumers.
 | `node.cost`                        | `{ nodeId, usd, usage }`                                                |
 | `node.question`                    | `{ nodeId, prompt, options?, allowFreeform }` -> reply via `run.answer` |
 | `node.approvalRequest`             | `{ nodeId, message, output }` -> reply via `run.approve/reject`         |
-| `run.paused` / `run.resumed`       | `{ reason }`                                                            |
+| `run.paused` / `run.resumed`       | `{ nodeId?, reason }` (no `nodeId` = the whole run, see 8.3)            |
 | `run.finished`                     | `{ status, totals: { usd, ms, nodes } }`                                |
 | `error`                            | `{ nodeId?, message, cause }`                                           |
 
@@ -400,8 +411,8 @@ interface Run {
   answer(nodeId: string, value: unknown): void
   approve(nodeId: string): void
   reject(nodeId: string, opts?: { reason?: string }): void
-  pause(): void
-  resume(): void
+  pause(opts?: { nodeId?: string; reason?: string }): void   // no nodeId = the whole run
+  resume(opts?: { nodeId?: string; reason?: string }): void
   cancel(): void
   start(): Promise<RunResult>
 }
@@ -411,6 +422,36 @@ Internal modules by subsystem: **config** (config loading + env/vars resolution)
 **graph** (model/validation), **scheduler** (executor),
 **routing** (edge conditions + router decisions), **lifecycle** (HITL/guards/cancel),
 **runner** (claude runner + stream-json), **state** (run-state + history + resume).
+
+### 12.1 Resuming an interrupted run
+
+A run can end without finishing — the editor is closed, the engine is killed, the machine
+dies. When `resume.enabled` is on (section 3.1), core checkpoints every run so it can be
+picked up where it stopped; when it is off, nothing is checkpointed and `resumeRun` fails.
+
+**Checkpoint.** `state.json` is rewritten atomically (temp file + rename) after each state
+change: schema version, `runId`/`flowId`, resolved vars and run input, per node its state,
+iteration, output and adapter session id, the edge-signal map that wait-all joins and loop
+re-arms are rebuilt from, running totals, and the pauses in force (`{ nodeId?, reason }`;
+their promises are re-raised on rehydration). `events.jsonl` is the append-only log the UI
+replays from.
+
+**Rehydration.** `resumeRun` restores that state and hands back a `Run` that is **already
+paused run-wide** — the same hold section 8.3 describes, so recovery and an ordinary resume
+travel the same path: the caller sees a run that is open and idle, and one `run.resume()`
+releases it. Nodes are picked up by the state they were checkpointed in:
+
+- `succeeded` / `skipped` / `failed` — kept as they are; their outputs feed downstream nodes.
+- `awaitingApproval` — nothing is re-run; the stored output is re-announced as
+  `node.approvalRequest`.
+- `running` / `awaitingInput` — the node's process died with its parent, so the node is
+  re-entered: with `--resume <sessionId>` when a session id was checkpointed and the adapter
+  supports it, and from a fresh invocation otherwise. An `awaitingInput` question cannot
+  survive on its own — it lived in a tool call of the dead process — so it is asked again by
+  the re-entered node.
+
+This is why `--no-session-persistence` is tied to `resume.enabled` (section 9): a run whose
+sessions were never persisted cannot re-enter its nodes, only restart them.
 
 ---
 

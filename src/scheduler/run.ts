@@ -10,6 +10,7 @@ import {
   type ApprovalDecision,
   type ApprovalRequest,
   type ClarifyQuestion,
+  type PendingPause,
   type RunControl,
 } from './control.js';
 import { type ExecutionContext, type RunResult, Scheduler } from './executor.js';
@@ -17,8 +18,9 @@ import { type ExecutionContext, type RunResult, Scheduler } from './executor.js'
 /**
  * A single execution of a flow and its public control surface. `start()` drives the executor and
  * resolves with the {@link RunResult}; `events()` streams events to any number of consumers; and
- * `approve`/`reject`/`cancel` feed decisions back in. It implements {@link RunControl}, so the
- * executor obtains approvals through the same object the caller drives — no separate channel.
+ * `approve`/`reject`/`answer`/`pause`/`resume`/`cancel` feed decisions back in. It implements
+ * {@link RunControl}, so the executor obtains them through the same object the caller drives — no
+ * separate channel.
  */
 export class Run implements RunControl {
   readonly id: string;
@@ -32,6 +34,11 @@ export class Run implements RunControl {
   readonly #bufferedDecisions = new Map<string, ApprovalDecision>();
   readonly #pendingAnswers = new Map<string, (value: JsonValue) => void>();
   readonly #bufferedAnswers = new Map<string, JsonValue>();
+
+  // Pauses in force and those still queued for the executor, keyed by node (the run when absent).
+  readonly #pauseResumes = new Map<string | undefined, (reason: string) => void>();
+  readonly #pauseQueue: PendingPause[] = [];
+  #pauseWake: ((result: IteratorResult<PendingPause>) => void) | undefined;
 
   // The replayable event stream shared with `events()` consumers.
   readonly #buffer: MoiraiEvent[] = [];
@@ -130,7 +137,40 @@ export class Run implements RunControl {
     this.#bufferedAnswers.set(nodeId, value);
   }
 
-  /** Cancel the run: abort in-flight nodes and release anything waiting on a decision. */
+  /** Hold a node — or every node, when none is named — until `resume` lifts it. */
+  pause(options: { nodeId?: string; reason?: string } = {}): void {
+    if (this.#pauseResumes.has(options.nodeId)) return;
+
+    const pending: PendingPause = {
+      nodeId: options.nodeId,
+      reason: options.reason ?? 'paused by request',
+      resumed: new Promise((resolve) => {
+        this.#pauseResumes.set(options.nodeId, resolve);
+      }),
+    };
+    const wake = this.#pauseWake;
+
+    this.#pauseWake = undefined;
+
+    if (wake === undefined) {
+      this.#pauseQueue.push(pending);
+      return;
+    }
+
+    wake({ done: false, value: pending });
+  }
+
+  /** Lift the pause on a node — or the one over the whole run when no node is named. */
+  resume(options: { nodeId?: string; reason?: string } = {}): void {
+    const lift = this.#pauseResumes.get(options.nodeId);
+
+    if (lift === undefined) return;
+
+    this.#pauseResumes.delete(options.nodeId);
+    lift(options.reason ?? 'resumed by request');
+  }
+
+  /** Cancel the run: abort in-flight nodes and release anything waiting on a decision or a pause. */
   cancel(): void {
     this.#controller.abort();
 
@@ -140,8 +180,11 @@ export class Run implements RunControl {
 
     for (const [, resolve] of this.#pendingAnswers) resolve(null);
 
+    for (const [, lift] of this.#pauseResumes) lift('run canceled');
+
     this.#pendingApprovals.clear();
     this.#pendingAnswers.clear();
+    this.#pauseResumes.clear();
   }
 
   /** {@link RunControl}: the executor awaits a decision that `approve`/`reject`/`cancel` resolve. */
@@ -172,6 +215,26 @@ export class Run implements RunControl {
 
       this.#pendingAnswers.set(question.nodeId, resolve);
     });
+  }
+
+  /**
+   * {@link RunControl}: the pauses `pause()` raises, handed over in order. Written out rather than
+   * as an async generator so that a pause reaches the executor on the tick it is raised.
+   */
+  pauses(): AsyncIterable<PendingPause> {
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: (): Promise<IteratorResult<PendingPause>> => {
+          const pending = this.#pauseQueue.shift();
+
+          if (pending !== undefined) return Promise.resolve({ done: false, value: pending });
+
+          return new Promise((resolve) => {
+            this.#pauseWake = resolve;
+          });
+        },
+      }),
+    };
   }
 
   #needsClarify(): boolean {
