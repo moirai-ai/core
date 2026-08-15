@@ -12,7 +12,13 @@ import {
   type InvocationRequest,
   type RunSummary,
 } from '../../src/runner/adapter.js';
-import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import {
+  EventType,
+  type JsonValue,
+  type MoiraiEvent,
+  NodeState,
+  RunStatus,
+} from '../../src/runs/model.js';
 import { askOverSocket } from '../../src/clarify/ask-client.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
 import { type RunResult } from '../../src/scheduler/executor.js';
@@ -20,8 +26,7 @@ import { Run } from '../../src/scheduler/run.js';
 
 function clarifySocketPath(request: InvocationRequest): string {
   const config = request.mcpConfig as
-    | { mcpServers?: { moirai?: { env?: { MOIRAI_IPC?: string } } } }
-    | undefined;
+    { mcpServers?: { moirai?: { env?: { MOIRAI_IPC?: string } } } } | undefined;
   const socketPath = config?.mcpServers?.moirai?.env?.MOIRAI_IPC;
 
   if (socketPath === undefined) throw new Error('clarify bridge was not injected');
@@ -49,7 +54,15 @@ function fakeAdapter(): CliAdapter {
 }
 
 function agentNode(id: string, extra: Record<string, unknown> = {}): unknown {
-  return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {}, ...extra };
+  return {
+    id,
+    name: id,
+    type: NodeType.Agent,
+    agent: 'claude',
+    prompt: 'p',
+    outputSchema: {},
+    ...extra,
+  };
 }
 
 function gatedFlow(): Flow {
@@ -192,9 +205,16 @@ describe('Run', () => {
 
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(result.outputs.a).toEqual({ picked: 'B' });
-    expect(events.some((e) => e.type === EventType.NodeQuestion && e.prompt === 'Which option?')).toBe(true);
     expect(
-      events.some((e) => e.type === EventType.NodeStateChanged && e.nodeId === 'a' && e.state === NodeState.AwaitingInput),
+      events.some((e) => e.type === EventType.NodeQuestion && e.prompt === 'Which option?'),
+    ).toBe(true);
+    expect(
+      events.some(
+        (e) =>
+          e.type === EventType.NodeStateChanged &&
+          e.nodeId === 'a' &&
+          e.state === NodeState.AwaitingInput,
+      ),
     ).toBe(true);
   });
 
@@ -204,7 +224,10 @@ describe('Run', () => {
       capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
       resolveBinary: () => ({ path: 'claude', source: BinarySource.Path }),
       buildInvocation: () => ({ argv: [] }),
-      async *run(nodeId: string, request: InvocationRequest): AsyncGenerator<MoiraiEvent, RunSummary> {
+      async *run(
+        nodeId: string,
+        request: InvocationRequest,
+      ): AsyncGenerator<MoiraiEvent, RunSummary> {
         const picked = await askOverSocket(clarifySocketPath(request), {
           nodeId,
           prompt: 'Pick one',

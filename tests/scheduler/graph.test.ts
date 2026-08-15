@@ -66,20 +66,20 @@ describe('FlowGraph', () => {
 
   it('throws for an entry that is not a node', () => {
     expect(() => flow({ entry: ['ghost'], nodes: [node('a')], edges: [] })).not.toThrow();
-    expect(() =>
-      new FlowGraph(flow({ entry: ['ghost'], nodes: [node('a')], edges: [] })),
-    ).toThrow(GraphError);
+    expect(() => new FlowGraph(flow({ entry: ['ghost'], nodes: [node('a')], edges: [] }))).toThrow(
+      GraphError,
+    );
   });
 
   it('throws for an edge pointing to an unknown node', () => {
-    expect(() =>
-      new FlowGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'ghost')] })),
+    expect(
+      () => new FlowGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'ghost')] })),
     ).toThrow(GraphError);
   });
 
   it('throws for a duplicate node id', () => {
-    expect(() =>
-      new FlowGraph(flow({ entry: ['a'], nodes: [node('a'), node('a')], edges: [] })),
+    expect(
+      () => new FlowGraph(flow({ entry: ['a'], nodes: [node('a'), node('a')], edges: [] })),
     ).toThrow(GraphError);
   });
 });
@@ -124,7 +124,9 @@ describe('loopBody', () => {
   });
 
   it('returns the single node of a self-loop', () => {
-    const graph = new FlowGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }));
+    const graph = new FlowGraph(
+      flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }),
+    );
 
     expect([...graph.loopBody('a-a')]).toEqual(['a']);
   });

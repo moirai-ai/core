@@ -141,7 +141,11 @@ export class Scheduler {
       for (const entryId of this.#graph.entry) yield* this.#begin(entryId);
 
       while (this.#nexts.size > 0 || this.#approvals.size > 0 || this.#answers.size > 0) {
-        const waits = [...this.#nexts.values(), ...this.#approvals.values(), ...this.#answers.values()];
+        const waits = [
+          ...this.#nexts.values(),
+          ...this.#approvals.values(),
+          ...this.#answers.values(),
+        ];
 
         if (questionNext !== undefined) waits.push(questionNext);
 
@@ -186,7 +190,11 @@ export class Scheduler {
     }
 
     const status = this.#statusOf();
-    const totals: RunTotals = { usd: this.#totalUsd, ms: this.#now() - startedAt, nodes: this.#succeededCount };
+    const totals: RunTotals = {
+      usd: this.#totalUsd,
+      ms: this.#now() - startedAt,
+      nodes: this.#succeededCount,
+    };
 
     yield { type: EventType.RunFinished, status, totals };
 
@@ -224,7 +232,9 @@ export class Scheduler {
   /** Handle a finished node: record its result, then route onward or pause for an approval. */
   *#settle(nodeId: string, outcome: NodeOutcome): Generator<MoiraiEvent> {
     if (!outcome.ok) {
-      if (outcome.message !== undefined) yield { type: EventType.Error, nodeId, message: outcome.message };
+      if (outcome.message !== undefined) {
+        yield { type: EventType.Error, nodeId, message: outcome.message };
+      }
 
       yield this.#state.enter(nodeId, NodeState.Failed);
       this.#failed = true;
@@ -261,7 +271,11 @@ export class Scheduler {
     const control = this.#context.control;
 
     if (control === undefined) {
-      yield { type: EventType.Error, nodeId, message: `Node "${nodeId}" requires approval but no run control was provided.` };
+      yield {
+        type: EventType.Error,
+        nodeId,
+        message: `Node "${nodeId}" requires approval but no run control was provided.`,
+      };
       yield this.#state.enter(nodeId, NodeState.Failed);
       this.#failed = true;
       return;
@@ -307,7 +321,9 @@ export class Scheduler {
     }
 
     const onReject = node.approval?.onReject ?? '';
-    const rejectEdge = (this.#graph.outgoing.get(nodeId) ?? []).find((edge) => edge.id === onReject);
+    const rejectEdge = (this.#graph.outgoing.get(nodeId) ?? []).find(
+      (edge) => edge.id === onReject,
+    );
 
     if (rejectEdge === undefined) {
       this.#stopped = true;
@@ -344,10 +360,7 @@ export class Scheduler {
   }
 
   /** Assign a signal to every outgoing edge, then let each target react to it. */
-  *#signalOutgoing(
-    sourceId: string,
-    decide: (edge: Edge) => EdgeSignal,
-  ): Generator<MoiraiEvent> {
+  *#signalOutgoing(sourceId: string, decide: (edge: Edge) => EdgeSignal): Generator<MoiraiEvent> {
     const edges = this.#graph.outgoing.get(sourceId) ?? [];
 
     for (const edge of edges) this.#signals.set(edge.id, decide(edge));
@@ -474,7 +487,10 @@ export class Scheduler {
     const agent = this.#context.agents.get(node.agent);
 
     if (agent === undefined) {
-      return { ok: false, message: `Node "${node.id}" references undefined agent "${node.agent}".` };
+      return {
+        ok: false,
+        message: `Node "${node.id}" references undefined agent "${node.agent}".`,
+      };
     }
 
     const summary = yield* this.#getAdapter(agent.adapter).run(node.id, request, {
@@ -491,7 +507,10 @@ export class Scheduler {
     const errors = this.#validator.validate(node.outputSchema, output);
 
     if (errors.length > 0) {
-      return { ok: false, message: `Node "${node.id}" output failed schema validation: ${errors.join('; ')}` };
+      return {
+        ok: false,
+        message: `Node "${node.id}" output failed schema validation: ${errors.join('; ')}`,
+      };
     }
 
     return { ok: true, output, usd: summary.usd ?? 0 };
@@ -499,7 +518,10 @@ export class Scheduler {
 
   /** Run a router node and read its chosen successors out of the structured output. */
   async *#runRouter(node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const outcome = yield* this.#runAgent(node, buildRouterInvocationRequest(node, this.#buildContext()));
+    const outcome = yield* this.#runAgent(
+      node,
+      buildRouterInvocationRequest(node, this.#buildContext()),
+    );
 
     if (!outcome.ok) return outcome;
 
@@ -534,7 +556,10 @@ export class Scheduler {
   /** Pull the next question from the bridge, tagged for the race (`null` once the stream ends). */
   static #primeQuestion(questions: AsyncIterator<PendingQuestion>): Promise<LoopSignal> {
     return questions.next().then(
-      (result): LoopSignal => ({ kind: 'question', pending: result.done === true ? null : result.value }),
+      (result): LoopSignal => ({
+        kind: 'question',
+        pending: result.done === true ? null : result.value,
+      }),
       (): LoopSignal => ({ kind: 'question', pending: null }),
     );
   }
@@ -547,13 +572,17 @@ export class Scheduler {
 
     const next = output.next;
 
-    if (!Array.isArray(next)) throw new ExecutionError(`Router "${node.id}" output is missing a "next" array.`);
+    if (!Array.isArray(next)) {
+      throw new ExecutionError(`Router "${node.id}" output is missing a "next" array.`);
+    }
 
     const targets: string[] = [];
 
     for (const value of next) {
       if (typeof value !== 'string' || !node.candidates.includes(value)) {
-        throw new ExecutionError(`Router "${node.id}" chose ${JSON.stringify(value)}, not a candidate.`);
+        throw new ExecutionError(
+          `Router "${node.id}" chose ${JSON.stringify(value)}, not a candidate.`,
+        );
       }
 
       targets.push(value);

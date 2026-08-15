@@ -7,7 +7,13 @@ import {
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
 import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
-import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import {
+  EventType,
+  type JsonValue,
+  type MoiraiEvent,
+  NodeState,
+  RunStatus,
+} from '../../src/runs/model.js';
 import { type RunControl } from '../../src/scheduler/control.js';
 import { type ExecutionContext, Scheduler } from '../../src/scheduler/executor.js';
 
@@ -40,7 +46,10 @@ async function drive(
   flow: Flow,
   adapter: CliAdapter,
   extra: Partial<ExecutionContext> = {},
-): Promise<{ events: MoiraiEvent[]; result: { status: RunStatus; outputs: Record<string, JsonValue> } }> {
+): Promise<{
+  events: MoiraiEvent[];
+  result: { status: RunStatus; outputs: Record<string, JsonValue> };
+}> {
   const context: ExecutionContext = {
     flow,
     config: CONFIG_SCHEMA.parse({ version: 1 }),
@@ -83,11 +92,27 @@ function runningCount(events: MoiraiEvent[], nodeId: string): number {
 }
 
 function agentNode(id: string, extra: Record<string, unknown> = {}): unknown {
-  return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {}, ...extra };
+  return {
+    id,
+    name: id,
+    type: NodeType.Agent,
+    agent: 'claude',
+    prompt: 'p',
+    outputSchema: {},
+    ...extra,
+  };
 }
 
 function routerNode(id: string, candidates: string[]): unknown {
-  return { id, name: id, type: NodeType.Router, agent: 'claude', prompt: 'p', candidates, outputSchema: {} };
+  return {
+    id,
+    name: id,
+    type: NodeType.Router,
+    agent: 'claude',
+    prompt: 'p',
+    candidates,
+    outputSchema: {},
+  };
 }
 
 function scriptNode(id: string): unknown {
@@ -109,7 +134,12 @@ function conditionalEdge(from: string, to: string, when: string): unknown {
   return { id: `${from}-${to}`, from, to, kind: EdgeKind.Conditional, when };
 }
 
-function flow(input: { entry: string[]; nodes: unknown[]; edges: unknown[]; settings?: unknown }): Flow {
+function flow(input: {
+  entry: string[];
+  nodes: unknown[];
+  edges: unknown[];
+  settings?: unknown;
+}): Flow {
   return FLOW_SCHEMA.parse({ version: 1, id: 'f', name: 'F', ...input });
 }
 
@@ -223,7 +253,9 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Failed);
     expect(runningCount(events, 'a')).toBe(3);
-    expect(events.some((e) => e.type === EventType.Error && e.message.includes('Loop guard'))).toBe(true);
+    expect(events.some((e) => e.type === EventType.Error && e.message.includes('Loop guard'))).toBe(
+      true,
+    );
   });
 
   it('fails on a node type the scheduler cannot yet run', async () => {
@@ -236,14 +268,18 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Failed);
     expect(finalStates(events).s).toBe(NodeState.Failed);
-    expect(events.some((e) => e.type === EventType.Error && e.message.includes('not yet supported'))).toBe(
-      true,
-    );
+    expect(
+      events.some((e) => e.type === EventType.Error && e.message.includes('not yet supported')),
+    ).toBe(true);
   });
 
   it('accepts a node whose output matches its schema', async () => {
     const adapter = fakeAdapter(() => ({ output: { score: 9 } }));
-    const schema = { type: 'object', properties: { score: { type: 'number' } }, required: ['score'] };
+    const schema = {
+      type: 'object',
+      properties: { score: { type: 'number' } },
+      required: ['score'],
+    };
 
     const { result } = await drive(
       flow({ entry: ['a'], nodes: [agentNode('a', { outputSchema: schema })], edges: [] }),
@@ -256,7 +292,11 @@ describe('Scheduler.execute', () => {
 
   it('fails a node whose output violates its schema', async () => {
     const adapter = fakeAdapter(() => ({ output: { status: 'passed' } }));
-    const schema = { type: 'object', properties: { score: { type: 'number' } }, required: ['score'] };
+    const schema = {
+      type: 'object',
+      properties: { score: { type: 'number' } },
+      required: ['score'],
+    };
 
     const { events, result } = await drive(
       flow({ entry: ['a'], nodes: [agentNode('a', { outputSchema: schema })], edges: [] }),
@@ -297,9 +337,16 @@ describe('Scheduler.execute', () => {
 
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
-    expect(events.some((e) => e.type === EventType.NodeApprovalRequest && e.nodeId === 'a')).toBe(true);
+    expect(events.some((e) => e.type === EventType.NodeApprovalRequest && e.nodeId === 'a')).toBe(
+      true,
+    );
     expect(
-      events.some((e) => e.type === EventType.NodeStateChanged && e.nodeId === 'a' && e.state === NodeState.AwaitingApproval),
+      events.some(
+        (e) =>
+          e.type === EventType.NodeStateChanged &&
+          e.nodeId === 'a' &&
+          e.state === NodeState.AwaitingApproval,
+      ),
     ).toBe(true);
   });
 
