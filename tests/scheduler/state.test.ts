@@ -1,4 +1,5 @@
 import { FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
+import { RUN_SNAPSHOT_SCHEMA, SNAPSHOT_VERSION } from '../../src/history/model.js';
 import { EventType, NodeState } from '../../src/runs/model.js';
 import { RunState } from '../../src/scheduler/state.js';
 
@@ -100,6 +101,66 @@ describe('RunState', () => {
 
     expect(state.activeSessionOf('a')).toBe('sess-2');
     expect(state.lastSessionOf('a')).toBe('sess-1');
+  });
+
+  it('round-trips a run through a checkpoint', () => {
+    const state = new RunState(twoNodeFlow(), {
+      vars: { branch: 'main' },
+      input: { goal: 'ship' },
+    });
+
+    state.enterIteration('a');
+    state.setOutput('a', { status: 'passed' });
+    state.setActiveSession('a', 'sess-1');
+    state.enter('a', NodeState.Succeeded);
+    state.enterIteration('b');
+    state.setAnswer('b', 'choice');
+    state.setActiveSession('b', 'sess-2');
+    state.enter('b', NodeState.Running);
+
+    const snapshot = RUN_SNAPSHOT_SCHEMA.parse({
+      version: SNAPSHOT_VERSION,
+      runId: 'run-1',
+      flowId: 'f',
+      signals: {},
+      pauses: [],
+      totals: { usd: 0, ms: 0, nodes: 1 },
+      ...state.snapshot(),
+    });
+    const restored = RunState.restore(twoNodeFlow(), snapshot);
+
+    expect(restored.stateOf('a')).toBe(NodeState.Succeeded);
+    expect(restored.outputOf('a')).toEqual({ status: 'passed' });
+    expect(restored.lastSessionOf('a')).toBe('sess-1');
+    expect(restored.activeSessionOf('a')).toBeUndefined();
+    expect(restored.stateOf('b')).toBe(NodeState.Running);
+    expect(restored.iterationOf('b')).toBe(1);
+    expect(restored.activeSessionOf('b')).toBe('sess-2');
+    expect(restored.templateContext()).toEqual(state.templateContext());
+    expect(restored.snapshot().sessions).toEqual(['sess-1', 'sess-2']);
+  });
+
+  it('drops checkpointed nodes the flow no longer declares', () => {
+    const state = new RunState(twoNodeFlow());
+
+    state.setOutput('a', { kept: true });
+
+    const snapshot = RUN_SNAPSHOT_SCHEMA.parse({
+      version: SNAPSHOT_VERSION,
+      runId: 'run-1',
+      flowId: 'f',
+      signals: {},
+      pauses: [],
+      totals: { usd: 0, ms: 0, nodes: 0 },
+      ...state.snapshot(),
+      nodes: {
+        ...state.snapshot().nodes,
+        gone: { state: NodeState.Succeeded, iteration: 1, output: { kept: false } },
+      },
+    });
+    const restored = RunState.restore(twoNodeFlow(), snapshot);
+
+    expect(restored.templateContext().outputs).toEqual({ a: { kept: true } });
   });
 
   it('exposes a template context built from outputs, answers, vars, and input', () => {

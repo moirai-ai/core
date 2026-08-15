@@ -1,5 +1,6 @@
 import { type VarValue } from '../config/model.js';
 import { type Flow } from '../flows/model.js';
+import { type NodeSnapshot, type RunSnapshot } from '../history/model.js';
 import { type ConditionContext } from '../routing/model.js';
 import { EventType, type JsonValue, type MoiraiEvent, NodeState } from '../runs/model.js';
 import { type TemplateContext } from '../templating/render.js';
@@ -34,9 +35,11 @@ export class RunState {
   readonly #states = new Map<string, NodeState>();
   readonly #iterations = new Map<string, number>();
 
-  // Adapter sessions: the one a node runs in now, and the one its last finished run used.
+  // Adapter sessions: the one a node runs in now, the one its last finished run used, and every
+  // session the run has created — what tearing the run down has to clean up.
   readonly #activeSessions = new Map<string, string>();
   readonly #lastSessions = new Map<string, string>();
+  readonly #sessionLog = new Set<string>();
 
   constructor(flow: Flow, options: RunStateOptions = {}) {
     this.vars = options.vars ?? {};
@@ -46,6 +49,53 @@ export class RunState {
       this.#states.set(node.id, NodeState.Pending);
       this.#iterations.set(node.id, 0);
     }
+  }
+
+  /**
+   * Rebuild the state of a checkpointed run. Nodes the flow no longer declares are dropped, so a
+   * flow edited between runs resumes with the nodes it has now.
+   */
+  static restore(flow: Flow, snapshot: RunSnapshot): RunState {
+    const state = new RunState(flow, { vars: snapshot.vars, input: snapshot.input });
+
+    for (const [nodeId, node] of Object.entries(snapshot.nodes)) {
+      if (!state.#states.has(nodeId)) continue;
+
+      const { output, answer, activeSessionId, lastSessionId } = node;
+
+      state.#states.set(nodeId, node.state);
+      state.#iterations.set(nodeId, node.iteration);
+
+      if (output !== undefined) state.#outputs.set(nodeId, output);
+
+      if (answer !== undefined) state.#answers.set(nodeId, answer);
+
+      if (activeSessionId !== undefined) state.#activeSessions.set(nodeId, activeSessionId);
+
+      if (lastSessionId !== undefined) state.#lastSessions.set(nodeId, lastSessionId);
+    }
+
+    for (const sessionId of snapshot.sessions) state.#sessionLog.add(sessionId);
+
+    return state;
+  }
+
+  /** The part of a checkpoint this state owns: the run inputs, every node, and its sessions. */
+  snapshot(): Pick<RunSnapshot, 'vars' | 'input' | 'nodes' | 'sessions'> {
+    const nodes: Record<string, NodeSnapshot> = {};
+
+    for (const [nodeId, state] of this.#states) {
+      nodes[nodeId] = {
+        state,
+        iteration: this.iterationOf(nodeId),
+        output: this.#outputs.get(nodeId),
+        answer: this.#answers.get(nodeId),
+        activeSessionId: this.#activeSessions.get(nodeId),
+        lastSessionId: this.#lastSessions.get(nodeId),
+      };
+    }
+
+    return { vars: this.vars, input: this.input, nodes, sessions: [...this.#sessionLog] };
   }
 
   stateOf(nodeId: string): NodeState {
@@ -103,6 +153,7 @@ export class RunState {
 
   setActiveSession(nodeId: string, sessionId: string): void {
     this.#activeSessions.set(nodeId, sessionId);
+    this.#sessionLog.add(sessionId);
   }
 
   /** The session of a node's last finished run — what an explicit `session: resume` continues. */
