@@ -77,9 +77,9 @@ function readSegment(current: JsonValue, segment: string): JsonValue {
     return current[index] ?? null;
   }
 
-  if (typeof current === 'object') return segment in current ? current[segment] ?? null : null;
+  if (typeof current !== 'object' || !(segment in current)) return null;
 
-  return null;
+  return current[segment] ?? null;
 }
 
 function stringify(value: JsonValue): string {

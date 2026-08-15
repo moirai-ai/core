@@ -69,7 +69,10 @@ describe('RunState', () => {
   });
 
   it('exposes a template context built from outputs, answers, vars, and input', () => {
-    const state = new RunState(twoNodeFlow(), { vars: { branch: 'main' }, input: { goal: 'ship' } });
+    const state = new RunState(twoNodeFlow(), {
+      vars: { branch: 'main' },
+      input: { goal: 'ship' },
+    });
     state.setOutput('a', { diff: 'x' });
     state.setAnswer('b', 'pick');
 

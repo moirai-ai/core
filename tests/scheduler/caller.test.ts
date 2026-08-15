@@ -150,7 +150,12 @@ describe('buildInvocationRequest', () => {
 
   it('merges the clarify bridge alongside an attached MCP tool', () => {
     const request = buildInvocationRequest(
-      agentNode({ id: 'impl', prompt: 'Go', tools: ['execute_sql'], interaction: { clarify: true } }),
+      agentNode({
+        id: 'impl',
+        prompt: 'Go',
+        tools: ['execute_sql'],
+        interaction: { clarify: true },
+      }),
       context({ clarify: { socketPath: '/tmp/moirai.sock', command: 'node', args: ['ask.js'] } }),
     );
 
@@ -228,7 +233,10 @@ describe('buildRouterInvocationRequest', () => {
 
   it('throws when the node references an undefined agent', () => {
     expect(() =>
-      buildRouterInvocationRequest(routerNode({ id: 'route', prompt: 'Pick', agent: 'ghost' }), context()),
+      buildRouterInvocationRequest(
+        routerNode({ id: 'route', prompt: 'Pick', agent: 'ghost' }),
+        context(),
+      ),
     ).toThrow(InvocationError);
   });
 });

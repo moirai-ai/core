@@ -1,4 +1,8 @@
-import { renderTemplate, resolveReference, type TemplateContext } from '../../src/templating/render.js';
+import {
+  renderTemplate,
+  resolveReference,
+  type TemplateContext,
+} from '../../src/templating/render.js';
 
 const context: TemplateContext = {
   outputs: {

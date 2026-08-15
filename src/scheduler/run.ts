@@ -134,7 +134,10 @@ export class Run implements RunControl {
   cancel(): void {
     this.#controller.abort();
 
-    for (const [, resolve] of this.#pendingApprovals) resolve({ approved: false, reason: 'run canceled' });
+    for (const [, resolve] of this.#pendingApprovals) {
+      resolve({ approved: false, reason: 'run canceled' });
+    }
+
     for (const [, resolve] of this.#pendingAnswers) resolve(null);
 
     this.#pendingApprovals.clear();

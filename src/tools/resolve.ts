@@ -41,7 +41,9 @@ export function resolveAttachedTools(
 
     if (tool !== undefined) {
       if (!tool.compatibleAgents.includes(agent.id)) {
-        throw new ToolAttachmentError(`Tool "${toolId}" is not compatible with agent "${agent.id}".`);
+        throw new ToolAttachmentError(
+          `Tool "${toolId}" is not compatible with agent "${agent.id}".`,
+        );
       }
 
       allowedTools.push(`mcp__${tool.server.name}__${tool.id}`);

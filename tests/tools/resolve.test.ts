@@ -72,7 +72,9 @@ describe('resolveAttachedTools', () => {
   it('maps an http MCP tool to a url-only server entry', () => {
     expect(resolveAttachedTools(['fetch_docs'], agent, registry)).toEqual({
       allowedTools: ['mcp__docs__fetch_docs'],
-      mcpConfig: { mcpServers: { docs: { type: McpTransport.Http, url: 'https://example.com/mcp' } } },
+      mcpConfig: {
+        mcpServers: { docs: { type: McpTransport.Http, url: 'https://example.com/mcp' } },
+      },
     });
   });
 
@@ -84,10 +86,14 @@ describe('resolveAttachedTools', () => {
   });
 
   it('throws for a tool that is incompatible with the agent', () => {
-    expect(() => resolveAttachedTools(['restricted'], agent, registry)).toThrow(ToolAttachmentError);
+    expect(() => resolveAttachedTools(['restricted'], agent, registry)).toThrow(
+      ToolAttachmentError,
+    );
   });
 
   it('throws for a tool that is neither built-in nor registered', () => {
-    expect(() => resolveAttachedTools(['nonexistent'], agent, registry)).toThrow(ToolAttachmentError);
+    expect(() => resolveAttachedTools(['nonexistent'], agent, registry)).toThrow(
+      ToolAttachmentError,
+    );
   });
 });
