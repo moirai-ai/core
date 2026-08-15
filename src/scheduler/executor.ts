@@ -112,6 +112,7 @@ export class Scheduler {
   /** The events after which the run has reached a state worth checkpointing. */
   static readonly #CHECKPOINTED_EVENTS = new Set([
     EventType.NodeStateChanged,
+    EventType.NodeSession,
     EventType.RunPaused,
     EventType.RunResumed,
     EventType.RunFinished,
@@ -236,6 +237,16 @@ export class Scheduler {
     return pauses;
   }
 
+  /**
+   * Take from a running node's event whatever the run-state has to remember — its session, which a
+   * checkpoint needs while the node is still in flight, not only once it ends.
+   */
+  #observe(event: MoiraiEvent): void {
+    if (event.type !== EventType.NodeSession) return;
+
+    this.#state.setActiveSession(event.nodeId, event.sessionId);
+  }
+
   #elapsed(): number {
     return this.#elapsedBefore + (this.#now() - this.#startedAt);
   }
@@ -320,6 +331,8 @@ export class Scheduler {
 
           case SignalKind.Node: {
             if (!signal.step.done) {
+              this.#observe(signal.step.value);
+
               yield signal.step.value;
               this.#prime(signal.nodeId);
               continue;

@@ -55,6 +55,7 @@ export enum EventType {
   NodeThinking = 'node.thinking',
   NodeOutput = 'node.output',
   NodeCost = 'node.cost',
+  NodeSession = 'node.session',
   NodeQuestion = 'node.question',
   NodeApprovalRequest = 'node.approvalRequest',
   RunPaused = 'run.paused',
@@ -90,6 +91,7 @@ export type MoiraiEvent =
   | { type: EventType.NodeThinking; nodeId: string; text: string }
   | { type: EventType.NodeOutput; nodeId: string; output: JsonValue }
   | { type: EventType.NodeCost; nodeId: string; usd: number; usage: Usage }
+  | { type: EventType.NodeSession; nodeId: string; sessionId: string }
   | {
       type: EventType.NodeQuestion;
       nodeId: string;

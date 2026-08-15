@@ -717,6 +717,34 @@ describe('Scheduler.execute', () => {
     expect(checkpoint?.totals).toEqual({ usd: 1, ms: 0, nodes: 2 });
   });
 
+  it('checkpoints the session a node announces while it is still running', async () => {
+    const store = new MemoryRunStore();
+    const adapter: CliAdapter = {
+      ...fakeAdapter(() => ({})),
+      async *run(nodeId: string): AsyncGenerator<MoiraiEvent, RunSummary> {
+        yield { type: EventType.NodeSession, nodeId, sessionId: 'sess-1' };
+
+        return { isError: false, usd: 0, output: null };
+      },
+    };
+
+    await drive(flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }), adapter, { store });
+
+    expect(
+      store.snapshots.some(
+        (taken) =>
+          taken.nodes.a?.state === NodeState.Running && taken.nodes.a.activeSessionId === 'sess-1',
+      ),
+    ).toBe(true);
+    expect(store.snapshots.at(-1)?.nodes.a).toEqual({
+      state: NodeState.Succeeded,
+      iteration: 1,
+      output: null,
+      lastSessionId: 'sess-1',
+    });
+    expect(store.snapshots.at(-1)?.sessions).toEqual(['sess-1']);
+  });
+
   it('checkpoints the pauses a run is holding', async () => {
     const adapter = fakeAdapter(() => ({ output: {} }));
     const control = new PausingControl();
