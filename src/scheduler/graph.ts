@@ -17,10 +17,10 @@ export class FlowGraph {
   readonly backEdgeIds: ReadonlySet<string>;
 
   constructor(flow: Flow) {
-    const nodes = FlowGraph.indexNodes(flow);
-    const edges = FlowGraph.indexEdges(flow, nodes);
+    const nodes = FlowGraph.#indexNodes(flow);
+    const edges = FlowGraph.#indexEdges(flow, nodes);
 
-    FlowGraph.validateEntry(flow, nodes);
+    FlowGraph.#validateEntry(flow, nodes);
 
     const outgoing = new Map<string, Edge[]>();
     const incoming = new Map<string, Edge[]>();
@@ -40,7 +40,7 @@ export class FlowGraph {
     this.entry = flow.entry;
     this.outgoing = outgoing;
     this.incoming = incoming;
-    this.backEdgeIds = FlowGraph.classifyBackEdges(flow.entry, outgoing);
+    this.backEdgeIds = FlowGraph.#classifyBackEdges(flow.entry, outgoing);
   }
 
   /**
@@ -65,8 +65,8 @@ export class FlowGraph {
       throw new GraphError(`Edge "${backEdgeId}" is not a loop back-edge.`);
     }
 
-    const fromHeader = this.reachable(backEdge.to, this.outgoing, (edge) => edge.to);
-    const toSource = this.reachable(backEdge.from, this.incoming, (edge) => edge.from);
+    const fromHeader = this.#reachable(backEdge.to, this.outgoing, (edge) => edge.to);
+    const toSource = this.#reachable(backEdge.from, this.incoming, (edge) => edge.from);
     const body = new Set<string>();
 
     for (const nodeId of fromHeader) {
@@ -77,7 +77,7 @@ export class FlowGraph {
   }
 
   /** Nodes reachable from `start` along forward (non-back) edges, following `nextOf` at each step. */
-  private reachable(
+  #reachable(
     start: string,
     adjacency: ReadonlyMap<string, readonly Edge[]>,
     nextOf: (edge: Edge) => string,
@@ -105,7 +105,7 @@ export class FlowGraph {
     return seen;
   }
 
-  private static indexNodes(flow: Flow): Map<string, FlowNode> {
+  static #indexNodes(flow: Flow): Map<string, FlowNode> {
     const nodes = new Map<string, FlowNode>();
 
     for (const node of flow.nodes) {
@@ -117,7 +117,7 @@ export class FlowGraph {
     return nodes;
   }
 
-  private static indexEdges(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): Map<string, Edge> {
+  static #indexEdges(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): Map<string, Edge> {
     const edges = new Map<string, Edge>();
 
     for (const edge of flow.edges) {
@@ -137,7 +137,7 @@ export class FlowGraph {
     return edges;
   }
 
-  private static validateEntry(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): void {
+  static #validateEntry(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): void {
     if (flow.entry.length === 0) throw new GraphError('Flow has no entry nodes.');
 
     for (const entryId of flow.entry) {
@@ -145,7 +145,7 @@ export class FlowGraph {
     }
   }
 
-  private static classifyBackEdges(
+  static #classifyBackEdges(
     entry: readonly string[],
     outgoing: ReadonlyMap<string, readonly Edge[]>,
   ): Set<string> {

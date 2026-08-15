@@ -16,7 +16,7 @@ import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } fro
 import { askOverSocket } from '../../src/clarify/ask-client.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
 import { type RunResult } from '../../src/scheduler/executor.js';
-import { createRun, type Run } from '../../src/scheduler/run.js';
+import { Run } from '../../src/scheduler/run.js';
 
 function clarifySocketPath(request: InvocationRequest): string {
   const config = request.mcpConfig as
@@ -66,7 +66,7 @@ function gatedFlow(): Flow {
 async function driveRun(
   react: (run: Run, event: MoiraiEvent) => void,
 ): Promise<{ events: MoiraiEvent[]; result: RunResult; run: Run }> {
-  const run = createRun({
+  const run = new Run({
     flow: gatedFlow(),
     config: CONFIG_SCHEMA.parse({ version: 1 }),
     agents: new Map([['claude', agentDefinition]]),
@@ -162,7 +162,7 @@ describe('Run', () => {
       },
     };
 
-    const run = createRun({
+    const run = new Run({
       flow: FLOW_SCHEMA.parse({
         version: 1,
         id: 'f',
@@ -214,7 +214,7 @@ describe('Run', () => {
       },
     };
 
-    const run = createRun({
+    const run = new Run({
       flow: FLOW_SCHEMA.parse({
         version: 1,
         id: 'f',

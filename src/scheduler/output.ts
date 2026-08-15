@@ -10,33 +10,33 @@ import { type JsonValue } from '../runs/model.js';
  * any output.
  */
 export class OutputValidator {
-  private readonly ajv = new Ajv({ allErrors: true, strict: false });
-  private readonly compiled = new WeakMap<JsonSchema, ValidateFunction>();
+  readonly #ajv = new Ajv({ allErrors: true, strict: false });
+  readonly #compiled = new WeakMap<JsonSchema, ValidateFunction>();
 
   /** Return a message per validation error; an empty array means the output satisfies the schema. */
   validate(schema: JsonSchema, output: JsonValue): string[] {
-    const validate = this.compile(schema);
+    const validate = this.#compile(schema);
 
     if (validate(output)) return [];
 
-    return (validate.errors ?? []).map(formatError);
+    return (validate.errors ?? []).map((error) => OutputValidator.#formatError(error));
   }
 
-  private compile(schema: JsonSchema): ValidateFunction {
-    const cached = this.compiled.get(schema);
+  #compile(schema: JsonSchema): ValidateFunction {
+    const cached = this.#compiled.get(schema);
 
     if (cached !== undefined) return cached;
 
-    const validate = this.ajv.compile(schema);
+    const validate = this.#ajv.compile(schema);
 
-    this.compiled.set(schema, validate);
+    this.#compiled.set(schema, validate);
 
     return validate;
   }
-}
 
-function formatError(error: ErrorObject): string {
-  const path = error.instancePath === '' ? '(root)' : error.instancePath;
+  static #formatError(error: ErrorObject): string {
+    const path = error.instancePath === '' ? '(root)' : error.instancePath;
 
-  return `${path} ${error.message ?? 'is invalid'}`;
+    return `${path} ${error.message ?? 'is invalid'}`;
+  }
 }

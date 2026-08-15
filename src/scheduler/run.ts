@@ -23,19 +23,19 @@ import { execute, type ExecutionContext, type RunResult } from './executor.js';
 export class Run implements RunControl {
   readonly id: string;
 
-  private readonly baseContext: ExecutionContext;
-  private readonly controller = new AbortController();
-  private readonly pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
-  private readonly bufferedDecisions = new Map<string, ApprovalDecision>();
-  private readonly pendingAnswers = new Map<string, (value: JsonValue) => void>();
-  private readonly bufferedAnswers = new Map<string, JsonValue>();
-  private readonly buffer: MoiraiEvent[] = [];
-  private wakeups: (() => void)[] = [];
-  private closed = false;
+  readonly #baseContext: ExecutionContext;
+  readonly #controller = new AbortController();
+  readonly #pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
+  readonly #bufferedDecisions = new Map<string, ApprovalDecision>();
+  readonly #pendingAnswers = new Map<string, (value: JsonValue) => void>();
+  readonly #bufferedAnswers = new Map<string, JsonValue>();
+  readonly #buffer: MoiraiEvent[] = [];
+  #wakeups: (() => void)[] = [];
+  #closed = false;
 
   constructor(context: ExecutionContext) {
     this.id = context.runId;
-    this.baseContext = context;
+    this.#baseContext = context;
 
     if (context.signal !== undefined) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
@@ -50,21 +50,21 @@ export class Run implements RunControl {
   async start(): Promise<RunResult> {
     // An injected bridge is owned by the caller; a self-managed one is started and closed here.
     const owned =
-      this.baseContext.clarify === undefined && this.needsClarify()
-        ? new SocketClarifyBridge(this.socketPath())
+      this.#baseContext.clarify === undefined && this.#needsClarify()
+        ? new SocketClarifyBridge(this.#socketPath())
         : undefined;
 
     if (owned !== undefined) await owned.start();
 
     const context: ExecutionContext = {
-      ...this.baseContext,
+      ...this.#baseContext,
       control: this,
-      signal: this.controller.signal,
-      clarify: this.baseContext.clarify ?? owned,
+      signal: this.#controller.signal,
+      clarify: this.#baseContext.clarify ?? owned,
       clarifyLaunch:
         owned === undefined
-          ? this.baseContext.clarifyLaunch
-          : { socketPath: owned.socketPath, command: process.execPath, args: [askBinPath()] },
+          ? this.#baseContext.clarifyLaunch
+          : { socketPath: owned.socketPath, command: process.execPath, args: [Run.#askBinPath()] },
     };
 
     try {
@@ -72,26 +72,26 @@ export class Run implements RunControl {
 
       let step = await generator.next();
       while (!step.done) {
-        this.emit(step.value);
+        this.#emit(step.value);
         step = await generator.next();
       }
 
       return step.value;
     } finally {
-      this.closed = true;
-      this.wake();
+      this.#closed = true;
+      this.#wake();
 
       if (owned !== undefined) await owned.close();
     }
   }
 
-  private needsClarify(): boolean {
-    return this.baseContext.flow.nodes.some(
+  #needsClarify(): boolean {
+    return this.#baseContext.flow.nodes.some(
       (node) => node.type === NodeType.Agent && node.interaction?.clarify === true,
     );
   }
 
-  private socketPath(): string {
+  #socketPath(): string {
     return path.join(tmpdir(), `moirai-${this.id}-${randomUUID()}.sock`);
   }
 
@@ -100,113 +100,108 @@ export class Run implements RunControl {
     let index = 0;
 
     while (true) {
-      if (index < this.buffer.length) {
-        yield this.buffer[index];
+      if (index < this.#buffer.length) {
+        yield this.#buffer[index];
         index++;
         continue;
       }
 
-      if (this.closed) return;
+      if (this.#closed) return;
 
-      await new Promise<void>((resolve) => this.wakeups.push(resolve));
+      await new Promise<void>((resolve) => this.#wakeups.push(resolve));
     }
   }
 
   /** Approve a node waiting at an approval gate, letting the run route onward. */
   approve(nodeId: string): void {
-    this.decide(nodeId, { approved: true });
+    this.#decide(nodeId, { approved: true });
   }
 
   /** Reject a node waiting at an approval gate; the run follows its `onReject`. */
   reject(nodeId: string, options: { reason?: string } = {}): void {
-    this.decide(nodeId, { approved: false, reason: options.reason });
+    this.#decide(nodeId, { approved: false, reason: options.reason });
   }
 
   /** Answer a node's mid-run `ask_user` question, letting the agent continue in the same session. */
   answer(nodeId: string, value: JsonValue): void {
-    const resolve = this.pendingAnswers.get(nodeId);
+    const resolve = this.#pendingAnswers.get(nodeId);
 
     if (resolve !== undefined) {
-      this.pendingAnswers.delete(nodeId);
+      this.#pendingAnswers.delete(nodeId);
       resolve(value);
       return;
     }
 
-    this.bufferedAnswers.set(nodeId, value);
+    this.#bufferedAnswers.set(nodeId, value);
   }
 
   /** Cancel the run: abort in-flight nodes and release anything waiting on a decision. */
   cancel(): void {
-    this.controller.abort();
+    this.#controller.abort();
 
-    for (const [, resolve] of this.pendingApprovals) resolve({ approved: false, reason: 'run canceled' });
-    for (const [, resolve] of this.pendingAnswers) resolve(null);
+    for (const [, resolve] of this.#pendingApprovals) resolve({ approved: false, reason: 'run canceled' });
+    for (const [, resolve] of this.#pendingAnswers) resolve(null);
 
-    this.pendingApprovals.clear();
-    this.pendingAnswers.clear();
+    this.#pendingApprovals.clear();
+    this.#pendingAnswers.clear();
   }
 
   /** {@link RunControl}: the executor awaits a decision that `approve`/`reject`/`cancel` resolve. */
   requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
     return new Promise((resolve) => {
-      const buffered = this.bufferedDecisions.get(request.nodeId);
+      const buffered = this.#bufferedDecisions.get(request.nodeId);
 
       if (buffered !== undefined) {
-        this.bufferedDecisions.delete(request.nodeId);
+        this.#bufferedDecisions.delete(request.nodeId);
         resolve(buffered);
         return;
       }
 
-      this.pendingApprovals.set(request.nodeId, resolve);
+      this.#pendingApprovals.set(request.nodeId, resolve);
     });
   }
 
   /** {@link RunControl}: the executor awaits an answer that `answer`/`cancel` resolve. */
   requestAnswer(question: ClarifyQuestion): Promise<JsonValue> {
     return new Promise((resolve) => {
-      const buffered = this.bufferedAnswers.get(question.nodeId);
+      const buffered = this.#bufferedAnswers.get(question.nodeId);
 
       if (buffered !== undefined) {
-        this.bufferedAnswers.delete(question.nodeId);
+        this.#bufferedAnswers.delete(question.nodeId);
         resolve(buffered);
         return;
       }
 
-      this.pendingAnswers.set(question.nodeId, resolve);
+      this.#pendingAnswers.set(question.nodeId, resolve);
     });
   }
 
-  private decide(nodeId: string, decision: ApprovalDecision): void {
-    const resolve = this.pendingApprovals.get(nodeId);
+  #decide(nodeId: string, decision: ApprovalDecision): void {
+    const resolve = this.#pendingApprovals.get(nodeId);
 
     if (resolve !== undefined) {
-      this.pendingApprovals.delete(nodeId);
+      this.#pendingApprovals.delete(nodeId);
       resolve(decision);
       return;
     }
 
-    this.bufferedDecisions.set(nodeId, decision);
+    this.#bufferedDecisions.set(nodeId, decision);
   }
 
-  private emit(event: MoiraiEvent): void {
-    this.buffer.push(event);
-    this.wake();
+  #emit(event: MoiraiEvent): void {
+    this.#buffer.push(event);
+    this.#wake();
   }
 
-  private wake(): void {
-    const wakeups = this.wakeups;
-    this.wakeups = [];
+  #wake(): void {
+    const wakeups = this.#wakeups;
+    this.#wakeups = [];
 
     for (const resolve of wakeups) resolve();
   }
-}
 
-/** Create a {@link Run} for a flow execution. The run does not start until `start()` is called. */
-export function createRun(context: ExecutionContext): Run {
-  return new Run(context);
-}
-
-/** Resolve the bundled `moirai-ask` MCP bridge binary, relative to this compiled module. */
-function askBinPath(): string {
-  return fileURLToPath(new URL('../bin/moirai-ask.js', import.meta.url));
+  /** Resolve the bundled `moirai-ask` MCP bridge binary, relative to this compiled module. */
+  static #askBinPath(): string {
+    return fileURLToPath(new URL('../bin/moirai-ask.js', import.meta.url));
+  }
 }
