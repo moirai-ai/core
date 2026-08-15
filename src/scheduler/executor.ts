@@ -89,7 +89,7 @@ type LoopSignal =
  * arrive; approval gates and mid-node questions pause a node for a decision or answer from the
  * control channel without stalling the other branches.
  */
-class Scheduler {
+export class Scheduler {
   // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
@@ -120,8 +120,16 @@ class Scheduler {
     this.#now = context.now ?? (() => Date.now());
   }
 
+  /**
+   * Execute a flow, streaming {@link MoiraiEvent}s and returning a {@link RunResult}. The run does
+   * not begin until the returned generator is pulled.
+   */
+  static async *execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
+    return yield* new Scheduler(context).#run();
+  }
+
   /** Run the flow to completion, streaming events and returning the run result. */
-  async *run(): AsyncGenerator<MoiraiEvent, RunResult> {
+  async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
     const startedAt = this.#now();
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
@@ -557,12 +565,4 @@ class Scheduler {
   static #errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
   }
-}
-
-/**
- * Execute a flow, streaming {@link MoiraiEvent}s and returning a {@link RunResult}. A thin entry
- * point over {@link Scheduler}; the run does not begin until the returned generator is pulled.
- */
-export async function* execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
-  return yield* new Scheduler(context).run();
 }

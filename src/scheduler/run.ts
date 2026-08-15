@@ -12,7 +12,7 @@ import {
   type ClarifyQuestion,
   type RunControl,
 } from './control.js';
-import { execute, type ExecutionContext, type RunResult } from './executor.js';
+import { type ExecutionContext, type RunResult, Scheduler } from './executor.js';
 
 /**
  * A single execution of a flow and its public control surface. `start()` drives the executor and
@@ -73,7 +73,7 @@ export class Run implements RunControl {
     };
 
     try {
-      const generator = execute(context);
+      const generator = Scheduler.execute(context);
 
       let step = await generator.next();
       while (!step.done) {

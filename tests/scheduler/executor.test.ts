@@ -9,7 +9,7 @@ import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/mode
 import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
 import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
 import { type RunControl } from '../../src/scheduler/control.js';
-import { execute, type ExecutionContext } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: 'claude',
@@ -51,7 +51,7 @@ async function drive(
     now: () => 0,
     ...extra,
   };
-  const generator = execute(context);
+  const generator = Scheduler.execute(context);
   const events: MoiraiEvent[] = [];
 
   let step = await generator.next();
@@ -113,7 +113,7 @@ function flow(input: { entry: string[]; nodes: unknown[]; edges: unknown[]; sett
   return FLOW_SCHEMA.parse({ version: 1, id: 'f', name: 'F', ...input });
 }
 
-describe('execute', () => {
+describe('Scheduler.execute', () => {
   it('runs a linear flow, recording outputs and totals', async () => {
     const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 0.5 }));
 
