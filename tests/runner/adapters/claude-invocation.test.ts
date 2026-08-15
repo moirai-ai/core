@@ -32,7 +32,7 @@ describe('buildClaudeInvocation', () => {
       outputSchema: { type: 'object' },
       guards: { maxBudgetUsd: 1.5, maxTurns: 10 },
       addDirs: ['/repo'],
-      session: { mode: SessionMode.Resume, id: 'sess-1' },
+      session: { mode: SessionMode.Resume, id: 'sess-1', persist: true },
     });
 
     expect(spec.argv).toEqual([
@@ -64,6 +64,27 @@ describe('buildClaudeInvocation', () => {
       '--resume',
       'sess-1',
     ]);
+  });
+
+  it('turns session persistence off when the run cannot be resumed', () => {
+    const spec = buildClaudeInvocation({
+      prompt: 'p',
+      permissionMode: PermissionMode.Default,
+      session: { mode: SessionMode.Fresh, persist: false },
+    });
+
+    expect(spec.argv).toContain('--no-session-persistence');
+    expect(spec.argv).not.toContain('--resume');
+  });
+
+  it('keeps sessions persisted when the run can be resumed', () => {
+    const spec = buildClaudeInvocation({
+      prompt: 'p',
+      permissionMode: PermissionMode.Default,
+      session: { mode: SessionMode.Fresh, persist: true },
+    });
+
+    expect(spec.argv).not.toContain('--no-session-persistence');
   });
 
   it('uses --system-prompt for replace mode', () => {

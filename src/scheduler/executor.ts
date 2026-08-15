@@ -8,6 +8,7 @@ import {
   type FlowNode,
   NodeType,
   type RouterNode,
+  SessionMode,
 } from '../flows/model.js';
 import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
 import { type RunStore } from '../history/store.js';
@@ -768,7 +769,7 @@ export class Scheduler {
     if (node === undefined) return { ok: false, message: `Unknown node "${nodeId}".` };
 
     if (node.type === NodeType.Agent) {
-      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext()));
+      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext(node)));
     }
 
     if (node.type === NodeType.Router) return yield* this.#runRouter(node);
@@ -817,7 +818,7 @@ export class Scheduler {
   async *#runRouter(node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
     const outcome = yield* this.#runAgent(
       node,
-      buildRouterInvocationRequest(node, this.#buildContext()),
+      buildRouterInvocationRequest(node, this.#buildContext(node)),
     );
 
     if (!outcome.ok) return outcome;
@@ -825,12 +826,28 @@ export class Scheduler {
     return { ...outcome, routerNext: Scheduler.#extractRouterNext(outcome.output, node) };
   }
 
-  #buildContext(): InvocationBuildContext {
+  /**
+   * The session a node is to continue: the one it was interrupted in when it is being re-entered,
+   * or its last one when the node asks to carry its context across iterations. A node that simply
+   * runs again — the usual case, and every iteration of a loop — continues nothing.
+   */
+  #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
+    const active = this.#state.activeSessionOf(node.id);
+
+    if (active !== undefined) return active;
+
+    if (node.type !== NodeType.Agent || node.session !== SessionMode.Resume) return undefined;
+
+    return this.#state.lastSessionOf(node.id);
+  }
+
+  #buildContext(node: AgentNode | RouterNode): InvocationBuildContext {
     return {
       agents: this.#context.agents,
       tools: this.#context.tools,
       config: this.#context.config,
       template: this.#state.templateContext(),
+      sessionId: this.#sessionIdFor(node),
       addDirs: this.#context.addDirs,
       clarify: this.#context.clarifyLaunch,
     };

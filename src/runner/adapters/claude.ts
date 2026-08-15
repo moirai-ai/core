@@ -128,6 +128,9 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
     argv.push('--resume', request.session.id);
   }
 
+  // Without persisted sessions an interrupted node can only be restarted, never re-entered.
+  if (request.session?.persist === false) argv.push('--no-session-persistence');
+
   const stdin = request.thinking === true ? `${request.prompt}\n\nultrathink` : request.prompt;
 
   return { argv, stdin };

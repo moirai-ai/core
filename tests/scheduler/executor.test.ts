@@ -5,8 +5,13 @@ import {
   type AgentDefinition,
 } from '../../src/agents/model.js';
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
-import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
-import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
+import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType, SessionMode } from '../../src/flows/model.js';
+import {
+  BinarySource,
+  type CliAdapter,
+  type InvocationRequest,
+  type RunSummary,
+} from '../../src/runner/adapter.js';
 import {
   RUN_SNAPSHOT_SCHEMA,
   type RunSnapshot,
@@ -49,6 +54,23 @@ function fakeAdapter(reply: Reply): CliAdapter {
       calls.set(nodeId, call);
 
       return { isError: false, usd: 0, output: null, ...reply(nodeId, call) };
+    },
+  };
+}
+
+/** An adapter that keeps the requests it was called with and announces a session each run. */
+function recordingAdapter(requests: InvocationRequest[]): CliAdapter {
+  return {
+    ...fakeAdapter(() => ({})),
+    async *run(
+      nodeId: string,
+      request: InvocationRequest,
+    ): AsyncGenerator<MoiraiEvent, RunSummary> {
+      requests.push(request);
+
+      yield { type: EventType.NodeSession, nodeId, sessionId: `sess-${requests.length}` };
+
+      return { isError: false, usd: 0, output: { n: requests.length } };
     },
   };
 }
@@ -392,6 +414,63 @@ describe('Scheduler.execute', () => {
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(runningCount(events, 'work')).toBe(3);
     expect(result.outputs.work).toEqual({ n: 3 });
+  });
+
+  it('starts every loop iteration on a session of its own', async () => {
+    const requests: InvocationRequest[] = [];
+
+    const { result } = await drive(
+      flow({
+        entry: ['work'],
+        nodes: [agentNode('work')],
+        edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
+      }),
+      recordingAdapter(requests),
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.session?.id)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
+  it('carries a session across iterations for a node that asks to resume', async () => {
+    const requests: InvocationRequest[] = [];
+
+    await drive(
+      flow({
+        entry: ['work'],
+        nodes: [agentNode('work', { session: SessionMode.Resume })],
+        edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
+      }),
+      recordingAdapter(requests),
+    );
+
+    expect(requests.map((request) => request.session?.id)).toEqual([undefined, 'sess-1', 'sess-2']);
+  });
+
+  it('re-enters an interrupted node in the session it was left in', async () => {
+    const requests: InvocationRequest[] = [];
+
+    await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      recordingAdapter(requests),
+      {
+        snapshot: snapshot({
+          nodes: { a: { state: NodeState.Running, iteration: 1, activeSessionId: 'sess-9' } },
+          sessions: ['sess-9'],
+        }),
+      },
+    );
+
+    expect(requests[0]?.session).toEqual({
+      mode: SessionMode.Resume,
+      id: 'sess-9',
+      persist: true,
+    });
   });
 
   it('fails a node that loops past the iteration guard', async () => {

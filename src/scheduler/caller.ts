@@ -1,8 +1,12 @@
 import { type AgentDefinition } from '../agents/model.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
-import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
-import { type InvocationGuards, type InvocationRequest } from '../runner/adapter.js';
+import { type AgentNode, type NodeGuards, type RouterNode, SessionMode } from '../flows/model.js';
+import {
+  type InvocationGuards,
+  type InvocationRequest,
+  type SessionRequest,
+} from '../runner/adapter.js';
 import { renderTemplate, type TemplateContext } from '../templating/render.js';
 import {
   McpTransport,
@@ -33,6 +37,8 @@ export interface InvocationBuildContext {
   config: MoiraiConfig;
   /** Run-state the node's prompt is templated against. */
   template: TemplateContext;
+  /** The session this node is to continue, when the run has one for it to pick up. */
+  sessionId?: string;
   /** Workspace directories exposed to the CLI via `--add-dir`. */
   addDirs?: readonly string[];
   /** When set, `interaction.clarify` nodes get the `moirai-ask` bridge injected. */
@@ -85,7 +91,7 @@ export function buildInvocationRequest(
 
   if (Object.keys(mcpServers).length > 0) request.mcpConfig = { mcpServers };
 
-  if (node.session !== undefined) request.session = { mode: node.session };
+  request.session = toSessionRequest(context);
 
   const guards = toInvocationGuards(node.guards);
 
@@ -120,6 +126,7 @@ export function buildRouterInvocationRequest(
     model: agent.defaults.model,
     effort: agent.defaults.effort,
     outputSchema: node.outputSchema,
+    session: toSessionRequest(context),
   };
 
   const guards = toInvocationGuards(node.guards);
@@ -131,6 +138,23 @@ export function buildRouterInvocationRequest(
   }
 
   return request;
+}
+
+/**
+ * The session an invocation runs in: it continues the one the run handed over — an interrupted
+ * node's own session, or the last one of a node that asks to keep its context — and starts fresh
+ * otherwise. Sessions are persisted unless the workspace has resuming turned off, since a session
+ * that was never kept cannot be re-entered.
+ */
+function toSessionRequest(context: InvocationBuildContext): SessionRequest {
+  const session: SessionRequest = {
+    mode: context.sessionId === undefined ? SessionMode.Fresh : SessionMode.Resume,
+    persist: context.config.resume.enabled,
+  };
+
+  if (context.sessionId !== undefined) session.id = context.sessionId;
+
+  return session;
 }
 
 /** Narrow node guards to the subset the CLI enforces per run; returns undefined when none apply. */
