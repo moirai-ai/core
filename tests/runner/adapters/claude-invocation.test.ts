@@ -1,5 +1,6 @@
 import { Effort, PermissionMode } from '../../../src/agents/model.js';
-import { SessionMode, SystemPromptMode } from '../../../src/flows/model.js';
+import { SystemPromptMode } from '../../../src/flows/model.js';
+import { SessionMode } from '../../../src/runner/adapter.js';
 import { buildClaudeInvocation } from '../../../src/runner/adapters/claude.js';
 
 describe('buildClaudeInvocation', () => {

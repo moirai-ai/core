@@ -1,10 +1,11 @@
 import { type AgentDefinition } from '../agents/model.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
-import { type AgentNode, type NodeGuards, type RouterNode, SessionMode } from '../flows/model.js';
+import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
 import {
   type InvocationGuards,
   type InvocationRequest,
+  SessionMode,
   type SessionRequest,
 } from '../runner/adapter.js';
 import { renderTemplate, type TemplateContext } from '../templating/render.js';

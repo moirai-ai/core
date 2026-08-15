@@ -11,8 +11,8 @@ import {
   type AgentNode,
   ROUTER_NODE_SCHEMA,
   type RouterNode,
-  SessionMode,
 } from '../../src/flows/model.js';
+import { SessionMode } from '../../src/runner/adapter.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
 import {
   buildInvocationRequest,

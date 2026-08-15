@@ -22,12 +22,6 @@ export enum SystemPromptMode {
   Replace = 'replace',
 }
 
-/** Whether an invocation starts a fresh adapter session or continues an earlier one. */
-export enum SessionMode {
-  Fresh = 'fresh',
-  Resume = 'resume',
-}
-
 /** Whether an edge is always taken or gated by a condition. */
 export enum EdgeKind {
   Always = 'always',

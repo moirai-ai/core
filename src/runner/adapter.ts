@@ -1,5 +1,5 @@
 import { type Adapter, type Effort, type PermissionMode } from '../agents/model.js';
-import { type JsonSchema, type SessionMode, type SystemPrompt } from '../flows/model.js';
+import { type JsonSchema, type SystemPrompt } from '../flows/model.js';
 import { type JsonValue, type MoiraiEvent, type Usage } from '../runs/model.js';
 import { type Spawner } from './process.js';
 
@@ -31,6 +31,12 @@ export interface AdapterCapabilities {
   readonly models: Readonly<Record<string, string>>;
   readonly efforts: Readonly<Record<string, string>>;
   readonly permissionModes: Readonly<Record<string, string>>;
+}
+
+/** Whether an invocation starts a fresh adapter session or continues an earlier one. */
+export enum SessionMode {
+  Fresh = 'fresh',
+  Resume = 'resume',
 }
 
 /** Which session the invocation runs in, and whether the CLI may keep it. */

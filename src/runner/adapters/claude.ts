@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { ADAPTER_CAPABILITIES, Adapter } from '../../agents/model.js';
-import { SessionMode, SystemPromptMode } from '../../flows/model.js';
+import { SystemPromptMode } from '../../flows/model.js';
 import { type MoiraiEvent } from '../../runs/model.js';
 import {
   BinarySource,
@@ -14,6 +14,7 @@ import {
   type ResolvedBinary,
   type RunOptions,
   type RunSummary,
+  SessionMode,
 } from '../adapter.js';
 import { ClaudeBinaryError } from '../errors.js';
 import { runProcess } from '../process.js';

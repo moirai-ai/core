@@ -5,12 +5,13 @@ import {
   type AgentDefinition,
 } from '../../src/agents/model.js';
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
-import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType, SessionMode } from '../../src/flows/model.js';
+import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
 import {
   BinarySource,
   type CliAdapter,
   type InvocationRequest,
   type RunSummary,
+  SessionMode,
 } from '../../src/runner/adapter.js';
 import {
   RUN_SNAPSHOT_SCHEMA,
