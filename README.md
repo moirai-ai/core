@@ -1,4 +1,4 @@
-# @moirai/core
+# @moirai-ai/core
 
 The Moirai orchestrator engine. It drives the [Claude Code](https://claude.com/claude-code)
 CLI as a subprocess across a graph of nodes — agent, script, router, and user-input — with
@@ -30,9 +30,9 @@ Internal modules are split by subsystem:
 
 ## Packages in the ecosystem
 
-- `@moirai/core` — this engine (library + `moirai-engine` JSON-RPC server + `moirai-ask` bridge).
-- `@moirai/cli` — author and run workflows from the terminal.
-- `@moirai/vscode-extension` — a visual canvas editor and runner for VS Code.
+- `@moirai-ai/core` — this engine (library + `moirai-engine` JSON-RPC server + `moirai-ask` bridge).
+- `@moirai-ai/cli` — author and run workflows from the terminal.
+- `@moirai-ai/vscode-extension` — a visual canvas editor and runner for VS Code.
 
 ## Development
 

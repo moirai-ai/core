@@ -23,30 +23,30 @@ const ASK_MESSAGE_SCHEMA = z.object({
 export class SocketClarifyBridge implements ClarifyBridge {
   readonly socketPath: string;
 
-  private readonly server: Server;
-  private readonly queue: PendingQuestion[] = [];
-  private wakeups: (() => void)[] = [];
-  private done = false;
+  readonly #server: Server;
+  readonly #queue: PendingQuestion[] = [];
+  #wakeups: (() => void)[] = [];
+  #done = false;
 
   constructor(socketPath: string) {
     this.socketPath = socketPath;
-    this.server = createServer((socket) => this.onConnection(socket));
+    this.#server = createServer((socket) => this.#onConnection(socket));
   }
 
   /** Start listening on the socket path. */
   start(): Promise<void> {
     return new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(this.socketPath, () => resolve());
+      this.#server.once('error', reject);
+      this.#server.listen(this.socketPath, () => resolve());
     });
   }
 
   /** Stop the server, end the question stream, and remove the socket file. */
   async close(): Promise<void> {
-    this.done = true;
-    this.wake();
+    this.#done = true;
+    this.#wake();
 
-    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+    await new Promise<void>((resolve) => this.#server.close(() => resolve()));
     await unlink(this.socketPath).catch(() => undefined);
   }
 
@@ -54,19 +54,19 @@ export class SocketClarifyBridge implements ClarifyBridge {
     let index = 0;
 
     while (true) {
-      if (index < this.queue.length) {
-        yield this.queue[index];
+      if (index < this.#queue.length) {
+        yield this.#queue[index];
         index++;
         continue;
       }
 
-      if (this.done) return;
+      if (this.#done) return;
 
-      await new Promise<void>((resolve) => this.wakeups.push(resolve));
+      await new Promise<void>((resolve) => this.#wakeups.push(resolve));
     }
   }
 
-  private onConnection(socket: Socket): void {
+  #onConnection(socket: Socket): void {
     let buffer = '';
     socket.setEncoding('utf8');
 
@@ -75,17 +75,17 @@ export class SocketClarifyBridge implements ClarifyBridge {
 
       let newline = buffer.indexOf('\n');
       while (newline !== -1) {
-        this.handleLine(buffer.slice(0, newline), socket);
+        this.#handleLine(buffer.slice(0, newline), socket);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf('\n');
       }
     });
   }
 
-  private handleLine(line: string, socket: Socket): void {
+  #handleLine(line: string, socket: Socket): void {
     if (line.trim() === '') return;
 
-    const message = parseAsk(line);
+    const message = SocketClarifyBridge.#parseAsk(line);
 
     if (message === null) return;
 
@@ -99,28 +99,28 @@ export class SocketClarifyBridge implements ClarifyBridge {
       socket.write(`${JSON.stringify({ value })}\n`);
     };
 
-    this.queue.push({ question, respond });
-    this.wake();
+    this.#queue.push({ question, respond });
+    this.#wake();
   }
 
-  private wake(): void {
-    const wakeups = this.wakeups;
-    this.wakeups = [];
+  #wake(): void {
+    const wakeups = this.#wakeups;
+    this.#wakeups = [];
 
     for (const resolve of wakeups) resolve();
   }
-}
 
-function parseAsk(line: string): z.infer<typeof ASK_MESSAGE_SCHEMA> | null {
-  let json: unknown;
+  static #parseAsk(line: string): z.infer<typeof ASK_MESSAGE_SCHEMA> | null {
+    let json: unknown;
 
-  try {
-    json = JSON.parse(line);
-  } catch {
-    return null;
+    try {
+      json = JSON.parse(line);
+    } catch {
+      return null;
+    }
+
+    const parsed = ASK_MESSAGE_SCHEMA.safeParse(json);
+
+    return parsed.success ? parsed.data : null;
   }
-
-  const parsed = ASK_MESSAGE_SCHEMA.safeParse(json);
-
-  return parsed.success ? parsed.data : null;
 }

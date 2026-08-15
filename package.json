@@ -1,5 +1,5 @@
 {
-  "name": "@moirai/core",
+  "name": "@moirai-ai/core",
   "version": "0.0.0",
   "description": "Moirai orchestrator engine — drives the Claude CLI across a graph of agent/script/router/user-input nodes.",
   "license": "MIT",
