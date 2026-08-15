@@ -31,6 +31,7 @@ import {
 import {
   type ApprovalDecision,
   type ClarifyBridge,
+  type PendingPause,
   type PendingQuestion,
   type RunControl,
 } from './control.js';
@@ -75,12 +76,24 @@ enum EdgeSignal {
 type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
 type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
 
-/** A resolved wait in the scheduler's race: a node event, a decision, a question, or an answer. */
+/** Discriminates the waits merged into the scheduler's race. */
+enum SignalKind {
+  Node = 'node',
+  Approval = 'approval',
+  Question = 'question',
+  Answer = 'answer',
+  Pause = 'pause',
+  Resume = 'resume',
+}
+
+/** A resolved wait in the scheduler's race, tagged so the loop can attribute and dispatch it. */
 type LoopSignal =
-  | { kind: 'node'; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
-  | { kind: 'approval'; nodeId: string; decision: ApprovalDecision }
-  | { kind: 'question'; pending: PendingQuestion | null }
-  | { kind: 'answer'; nodeId: string; pending: PendingQuestion; value: JsonValue };
+  | { kind: SignalKind.Node; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
+  | { kind: SignalKind.Approval; nodeId: string; decision: ApprovalDecision }
+  | { kind: SignalKind.Question; pending: PendingQuestion | null }
+  | { kind: SignalKind.Answer; nodeId: string; pending: PendingQuestion; value: JsonValue }
+  | { kind: SignalKind.Pause; pending: PendingPause | null }
+  | { kind: SignalKind.Resume; pause: PendingPause; reason: string };
 
 /**
  * Executes one flow. Entry nodes start immediately; each node's forward incoming edges form a
@@ -88,6 +101,11 @@ type LoopSignal =
  * header once all of them signal. Ready nodes run concurrently, their event streams merged as they
  * arrive; approval gates and mid-node questions pause a node for a decision or answer from the
  * control channel without stalling the other branches.
+ *
+ * A pause holds a single node, or the whole run when it names none: the held node is dropped from
+ * the race and its pending starts are kept back, while every other branch keeps running. The node
+ * itself is left alone — its process keeps going, but nothing pulls its stream, so its events are
+ * delivered in order once the pause is lifted.
  */
 export class Scheduler {
   // Inputs and resolved dependencies.
@@ -106,6 +124,14 @@ export class Scheduler {
   readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
 
+  // The pauses in force, the resumes that lift them, and the node starts they hold back.
+  readonly #nodePauses = new Map<string, PendingPause>();
+  readonly #resumeWaits = new Map<PendingPause, Promise<LoopSignal>>();
+  readonly #deferredStarts = new Set<string>();
+  readonly #pauseStream: AsyncIterator<PendingPause> | undefined;
+  #runPause: PendingPause | undefined;
+  #pauseWait: Promise<LoopSignal> | undefined;
+
   // Running tallies and terminal flags.
   #totalUsd = 0;
   #succeededCount = 0;
@@ -118,6 +144,9 @@ export class Scheduler {
     this.#state = new RunState(context.flow, { vars: context.vars, input: context.input });
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
     this.#now = context.now ?? (() => Date.now());
+    this.#pauseStream = context.control?.pauses?.()[Symbol.asyncIterator]();
+
+    this.#watchPauses();
   }
 
   /**
@@ -140,49 +169,85 @@ export class Scheduler {
     try {
       for (const entryId of this.#graph.entry) yield* this.#begin(entryId);
 
-      while (this.#nexts.size > 0 || this.#approvals.size > 0 || this.#answers.size > 0) {
-        const waits = [
-          ...this.#nexts.values(),
-          ...this.#approvals.values(),
-          ...this.#answers.values(),
-        ];
+      while (this.#hasPendingWork()) {
+        const waits = [...this.#resumeWaits.values()];
 
-        if (questionNext !== undefined) waits.push(questionNext);
+        if (this.#pauseWait) waits.push(this.#pauseWait);
+
+        if (questionNext) waits.push(questionNext);
+
+        for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nexts]) {
+          if (!this.#isPaused(nodeId)) waits.push(wait);
+        }
 
         const signal = await Promise.race(waits);
 
-        if (signal.kind === 'question') {
-          if (signal.pending === null || questions === undefined) {
-            questionNext = undefined;
-          } else {
-            questionNext = Scheduler.#primeQuestion(questions);
-            yield* this.#onQuestion(signal.pending);
+        // A wait that resolved just as its node was paused stays in its map, unhandled until the
+        // pause lifts, so nothing acts on a held node.
+        if ('nodeId' in signal && this.#isPaused(signal.nodeId)) continue;
+
+        switch (signal.kind) {
+          case SignalKind.Pause: {
+            if (signal.pending === null) {
+              this.#pauseWait = undefined;
+              continue;
+            }
+
+            this.#watchPauses();
+
+            yield {
+              type: EventType.RunPaused,
+              nodeId: signal.pending.nodeId,
+              reason: signal.pending.reason,
+            };
+            continue;
           }
-          continue;
-        }
 
-        if (signal.kind === 'answer') {
-          this.#answers.delete(signal.nodeId);
-          signal.pending.respond(signal.value);
-          yield this.#state.enter(signal.nodeId, NodeState.Running);
-          continue;
-        }
+          case SignalKind.Resume: {
+            yield* this.#lift(signal.pause, signal.reason);
+            continue;
+          }
 
-        if (signal.kind === 'approval') {
-          this.#approvals.delete(signal.nodeId);
-          yield* this.#resolveApproval(signal.nodeId, signal.decision);
-          continue;
-        }
+          case SignalKind.Question: {
+            if (signal.pending === null || questions === undefined) {
+              questionNext = undefined;
+            } else {
+              questionNext = Scheduler.#primeQuestion(questions);
+              yield* this.#onQuestion(signal.pending);
+            }
+            continue;
+          }
 
-        if (!signal.step.done) {
-          yield signal.step.value;
-          this.#prime(signal.nodeId);
-          continue;
-        }
+          case SignalKind.Answer: {
+            this.#answers.delete(signal.nodeId);
+            signal.pending.respond(signal.value);
+            yield this.#state.enter(signal.nodeId, NodeState.Running);
+            continue;
+          }
 
-        this.#running.delete(signal.nodeId);
-        this.#nexts.delete(signal.nodeId);
-        yield* this.#settle(signal.nodeId, signal.step.value);
+          case SignalKind.Approval: {
+            this.#approvals.delete(signal.nodeId);
+            yield* this.#resolveApproval(signal.nodeId, signal.decision);
+            continue;
+          }
+
+          case SignalKind.Node: {
+            if (!signal.step.done) {
+              yield signal.step.value;
+              this.#prime(signal.nodeId);
+              continue;
+            }
+
+            this.#running.delete(signal.nodeId);
+            this.#nexts.delete(signal.nodeId);
+            yield* this.#settle(signal.nodeId, signal.step.value);
+            continue;
+          }
+
+          default: {
+            throw new ExecutionError(`Unhandled loop signal: ${JSON.stringify(signal)}.`);
+          }
+        }
       }
     } catch (error) {
       yield { type: EventType.Error, message: Scheduler.#errorMessage(error) };
@@ -201,8 +266,99 @@ export class Scheduler {
     return { status, totals, outputs: this.#state.templateContext().outputs };
   }
 
+  /** Whether the run still owes work: in-flight nodes, pending decisions, held starts, or pauses. */
+  #hasPendingWork(): boolean {
+    return (
+      this.#nexts.size > 0 ||
+      this.#approvals.size > 0 ||
+      this.#answers.size > 0 ||
+      this.#deferredStarts.size > 0 ||
+      this.#resumeWaits.size > 0
+    );
+  }
+
+  /** Whether a node is held, either by a pause of its own or by one over the whole run. */
+  #isPaused(nodeId: string): boolean {
+    return !!this.#runPause || this.#nodePauses.has(nodeId);
+  }
+
+  /** Pull the next pause off the control channel, holding it as soon as it is raised. */
+  #watchPauses(): void {
+    const stream = this.#pauseStream;
+
+    if (stream === undefined) return;
+
+    this.#pauseWait = stream.next().then(
+      (result): LoopSignal => {
+        const pending = result.done === true ? null : result.value;
+
+        if (pending) this.#hold(pending);
+
+        return { kind: SignalKind.Pause, pending };
+      },
+      (): LoopSignal => ({ kind: SignalKind.Pause, pending: null }),
+    );
+  }
+
+  /** Record a raised pause and wait for the resume that lifts it, tagged for the race. */
+  #hold(pause: PendingPause): void {
+    if (pause.nodeId === undefined) {
+      this.#runPause = pause;
+    } else {
+      this.#nodePauses.set(pause.nodeId, pause);
+    }
+
+    this.#resumeWaits.set(
+      pause,
+      pause.resumed.then(
+        (reason): LoopSignal => ({ kind: SignalKind.Resume, pause, reason }),
+        (error: unknown): LoopSignal => ({
+          kind: SignalKind.Resume,
+          pause,
+          reason: Scheduler.#errorMessage(error),
+        }),
+      ),
+    );
+  }
+
+  /** Lift a pause: drop it, announce the resume, and release the starts it no longer holds back. */
+  *#lift(pause: PendingPause, reason: string): Generator<MoiraiEvent> {
+    this.#resumeWaits.delete(pause);
+
+    if (pause.nodeId === undefined) {
+      this.#runPause = undefined;
+    } else if (this.#nodePauses.get(pause.nodeId) === pause) {
+      this.#nodePauses.delete(pause.nodeId);
+    }
+
+    yield { type: EventType.RunResumed, nodeId: pause.nodeId, reason };
+
+    if (this.#halted()) {
+      this.#deferredStarts.clear();
+      return;
+    }
+
+    yield* this.#releaseDeferredStarts();
+  }
+
+  /** Begin the nodes no pause holds back any more, in the order they became ready. */
+  *#releaseDeferredStarts(): Generator<MoiraiEvent> {
+    for (const nodeId of this.#deferredStarts) {
+      if (this.#isPaused(nodeId)) continue;
+
+      this.#deferredStarts.delete(nodeId);
+
+      yield* this.#begin(nodeId);
+    }
+  }
+
   /** Begin running a node: advance its iteration, spawn its generator, and announce `Running`. */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
+    if (this.#isPaused(nodeId)) {
+      this.#deferredStarts.add(nodeId);
+      return;
+    }
+
     this.#state.enterIteration(nodeId);
     this.#running.set(nodeId, this.#runNode(nodeId));
     this.#prime(nodeId);
@@ -219,9 +375,9 @@ export class Scheduler {
     this.#nexts.set(
       nodeId,
       generator.next().then(
-        (step): LoopSignal => ({ kind: 'node', nodeId, step }),
+        (step): LoopSignal => ({ kind: SignalKind.Node, nodeId, step }),
         (error: unknown): LoopSignal => ({
-          kind: 'node',
+          kind: SignalKind.Node,
           nodeId,
           step: { done: true, value: { ok: false, message: Scheduler.#errorMessage(error) } },
         }),
@@ -290,9 +446,9 @@ export class Scheduler {
     this.#approvals.set(
       nodeId,
       control.requestApproval({ nodeId, message, output: outcome.output }).then(
-        (decision): LoopSignal => ({ kind: 'approval', nodeId, decision }),
+        (decision): LoopSignal => ({ kind: SignalKind.Approval, nodeId, decision }),
         (error: unknown): LoopSignal => ({
-          kind: 'approval',
+          kind: SignalKind.Approval,
           nodeId,
           decision: { approved: false, reason: Scheduler.#errorMessage(error) },
         }),
@@ -353,8 +509,8 @@ export class Scheduler {
     this.#answers.set(
       nodeId,
       control.requestAnswer(pending.question).then(
-        (value): LoopSignal => ({ kind: 'answer', nodeId, pending, value }),
-        (): LoopSignal => ({ kind: 'answer', nodeId, pending, value: null }),
+        (value): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value }),
+        (): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value: null }),
       ),
     );
   }
@@ -557,10 +713,10 @@ export class Scheduler {
   static #primeQuestion(questions: AsyncIterator<PendingQuestion>): Promise<LoopSignal> {
     return questions.next().then(
       (result): LoopSignal => ({
-        kind: 'question',
+        kind: SignalKind.Question,
         pending: result.done === true ? null : result.value,
       }),
-      (): LoopSignal => ({ kind: 'question', pending: null }),
+      (): LoopSignal => ({ kind: SignalKind.Question, pending: null }),
     );
   }
 

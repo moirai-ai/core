@@ -14,7 +14,11 @@ import {
   NodeState,
   RunStatus,
 } from '../../src/runs/model.js';
-import { type RunControl } from '../../src/scheduler/control.js';
+import {
+  type ApprovalDecision,
+  type PendingPause,
+  type RunControl,
+} from '../../src/scheduler/control.js';
 import { type ExecutionContext, Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
@@ -42,10 +46,22 @@ function fakeAdapter(reply: Reply): CliAdapter {
   };
 }
 
+function streamingAdapter(text: string): CliAdapter {
+  return {
+    ...fakeAdapter(() => ({})),
+    async *run(nodeId: string): AsyncGenerator<MoiraiEvent, RunSummary> {
+      yield { type: EventType.NodeToken, nodeId, text };
+
+      return { isError: false, usd: 0, output: null };
+    },
+  };
+}
+
 async function drive(
   flow: Flow,
   adapter: CliAdapter,
   extra: Partial<ExecutionContext> = {},
+  onEvent: (event: MoiraiEvent) => void = () => undefined,
 ): Promise<{
   events: MoiraiEvent[];
   result: { status: RunStatus; outputs: Record<string, JsonValue> };
@@ -66,6 +82,7 @@ async function drive(
   let step = await generator.next();
   while (!step.done) {
     events.push(step.value);
+    onEvent(step.value);
     step = await generator.next();
   }
 
@@ -80,6 +97,41 @@ function finalStates(events: MoiraiEvent[]): Record<string, NodeState> {
   }
 
   return states;
+}
+
+function indexOfType(events: MoiraiEvent[], type: EventType): number {
+  return events.findIndex((event) => event.type === type);
+}
+
+function stateIndex(events: MoiraiEvent[], nodeId: string, state: NodeState): number {
+  return events.findIndex(
+    (event) =>
+      event.type === EventType.NodeStateChanged && event.nodeId === nodeId && event.state === state,
+  );
+}
+
+function runningIndex(events: MoiraiEvent[], nodeId: string): number {
+  return stateIndex(events, nodeId, NodeState.Running);
+}
+
+function succeededIndex(events: MoiraiEvent[], nodeId: string): number {
+  return stateIndex(events, nodeId, NodeState.Succeeded);
+}
+
+function tokenIndex(events: MoiraiEvent[], nodeId: string): number {
+  return events.findIndex((event) => event.type === EventType.NodeToken && event.nodeId === nodeId);
+}
+
+/** The events delivered while the first pause was in force — what a pause must keep empty. */
+function heldEvents(events: MoiraiEvent[]): MoiraiEvent[] {
+  return events.slice(
+    indexOfType(events, EventType.RunPaused) + 1,
+    indexOfType(events, EventType.RunResumed),
+  );
+}
+
+function mentions(events: MoiraiEvent[], nodeId: string): boolean {
+  return events.some((event) => 'nodeId' in event && event.nodeId === nodeId);
 }
 
 function runningCount(events: MoiraiEvent[], nodeId: string): number {
@@ -124,6 +176,63 @@ function decidingControl(approved: boolean, reason?: string): RunControl {
     requestApproval: () => Promise.resolve({ approved, reason }),
     requestAnswer: () => Promise.resolve(null),
   };
+}
+
+/** A control channel whose pauses and resumes are driven by the test, mirroring what `Run` does. */
+class PausingControl implements RunControl {
+  readonly #queue: PendingPause[] = [];
+  readonly #resumes = new Map<string | undefined, (reason: string) => void>();
+  #wake: ((result: IteratorResult<PendingPause>) => void) | undefined;
+
+  requestApproval(): Promise<ApprovalDecision> {
+    return Promise.resolve({ approved: true });
+  }
+
+  requestAnswer(): Promise<JsonValue> {
+    return Promise.resolve(null);
+  }
+
+  /** Hand-rolled rather than an async generator, so a pause reaches the executor in one tick. */
+  pauses(): AsyncIterable<PendingPause> {
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: (): Promise<IteratorResult<PendingPause>> => {
+          const pending = this.#queue.shift();
+
+          if (pending) return Promise.resolve({ done: false, value: pending });
+
+          return new Promise((resolve) => {
+            this.#wake = resolve;
+          });
+        },
+      }),
+    };
+  }
+
+  pause(options: { nodeId?: string; reason?: string } = {}): void {
+    const pending: PendingPause = {
+      nodeId: options.nodeId,
+      reason: options.reason ?? 'paused',
+      resumed: new Promise((resolve) => {
+        this.#resumes.set(options.nodeId, resolve);
+      }),
+    };
+    const wake = this.#wake;
+
+    this.#wake = undefined;
+
+    if (wake) {
+      wake({ done: false, value: pending });
+      return;
+    }
+
+    this.#queue.push(pending);
+  }
+
+  resume(options: { nodeId?: string; reason?: string } = {}): void {
+    this.#resumes.get(options.nodeId)?.(options.reason ?? 'resumed');
+    this.#resumes.delete(options.nodeId);
+  }
 }
 
 function edge(from: string, to: string): unknown {
@@ -391,6 +500,153 @@ describe('Scheduler.execute', () => {
       b: NodeState.Skipped,
       c: NodeState.Succeeded,
     });
+  });
+
+  it('holds the node its pause names and lets the other branch run on', async () => {
+    const control = new PausingControl();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a', 'b'], nodes: [agentNode('a'), agentNode('b')], edges: [] }),
+      streamingAdapter('hello'),
+      { control },
+      (event) => {
+        if (runningIndex([event], 'a') === 0) {
+          control.pause({ nodeId: 'a', reason: 'inspecting a' });
+        }
+
+        if (succeededIndex([event], 'b') === 0) {
+          control.resume({ nodeId: 'a', reason: 'carry on' });
+        }
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: 'a', reason: 'inspecting a' },
+    ]);
+    expect(events.filter((event) => event.type === EventType.RunResumed)).toEqual([
+      { type: EventType.RunResumed, nodeId: 'a', reason: 'carry on' },
+    ]);
+    expect(mentions(heldEvents(events), 'b')).toBe(true);
+    expect(mentions(heldEvents(events), 'a')).toBe(false);
+    expect(tokenIndex(events, 'a')).toBeGreaterThan(indexOfType(events, EventType.RunResumed));
+  });
+
+  it('holds every running branch when the pause names no node', async () => {
+    const control = new PausingControl();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a', 'b'], nodes: [agentNode('a'), agentNode('b')], edges: [] }),
+      streamingAdapter('hello'),
+      { control },
+      (event) => {
+        if (runningIndex([event], 'b') === 0) control.pause();
+
+        if (event.type === EventType.RunPaused) control.resume();
+      },
+    );
+
+    const resumed = indexOfType(events, EventType.RunResumed);
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(heldEvents(events)).toEqual([]);
+    expect(tokenIndex(events, 'a')).toBeGreaterThan(resumed);
+    expect(tokenIndex(events, 'b')).toBeGreaterThan(resumed);
+  });
+
+  it('holds back a successor whose start falls under its own pause', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { control },
+      (event) => {
+        if (runningIndex([event], 'a') === 0) control.pause({ nodeId: 'b' });
+
+        if (succeededIndex([event], 'a') === 0) control.resume({ nodeId: 'b' });
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+    expect(runningIndex(events, 'b')).toBeGreaterThan(indexOfType(events, EventType.RunResumed));
+  });
+
+  it('queues pauses raised on parallel nodes and surfaces them in order', async () => {
+    const control = new PausingControl();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a', 'b'], nodes: [agentNode('a'), agentNode('b')], edges: [] }),
+      streamingAdapter('hello'),
+      { control },
+      (event) => {
+        if (runningIndex([event], 'a') === 0) control.pause({ nodeId: 'a', reason: 'holding a' });
+
+        if (runningIndex([event], 'b') === 0) control.pause({ nodeId: 'b', reason: 'holding b' });
+
+        if (event.type !== EventType.RunPaused || event.nodeId !== 'b') return;
+
+        control.resume({ nodeId: 'a' });
+        control.resume({ nodeId: 'b' });
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(events.filter((event) => event.type === EventType.RunPaused)).toEqual([
+      { type: EventType.RunPaused, nodeId: 'a', reason: 'holding a' },
+      { type: EventType.RunPaused, nodeId: 'b', reason: 'holding b' },
+    ]);
+    expect(
+      events.flatMap((event) => (event.type === EventType.RunResumed ? [event.nodeId] : [])),
+    ).toEqual(['a', 'b']);
+    expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
+  });
+
+  it('starts no entry node while the run is paused before it begins', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+
+    control.pause();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { control },
+      (event) => {
+        if (event.type === EventType.RunPaused) control.resume();
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events).a).toBe(NodeState.Succeeded);
+    expect(runningIndex(events, 'a')).toBeGreaterThan(indexOfType(events, EventType.RunResumed));
+  });
+
+  it('drops the starts it held back when a paused run is canceled', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+    const controller = new AbortController();
+
+    control.pause();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { control, signal: controller.signal },
+      (event) => {
+        if (event.type !== EventType.RunPaused) return;
+
+        controller.abort();
+        control.resume({ reason: 'run canceled' });
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(runningCount(events, 'a')).toBe(0);
   });
 
   it('fails an approval-gated node when no control channel is provided', async () => {
