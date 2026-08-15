@@ -17,9 +17,11 @@ export interface RunStateOptions {
  * that downstream prompts and edge conditions resolve against.
  */
 export class RunState {
+  // Run-wide inputs, fixed for the run.
   readonly vars: Record<string, VarValue>;
   readonly input?: JsonValue;
 
+  // Per-node run state, keyed by node id.
   readonly #outputs = new Map<string, JsonValue>();
   readonly #answers = new Map<string, JsonValue>();
   readonly #states = new Map<string, NodeState>();

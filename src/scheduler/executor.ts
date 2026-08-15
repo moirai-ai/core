@@ -90,18 +90,23 @@ type LoopSignal =
  * control channel without stalling the other branches.
  */
 class Scheduler {
+  // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
   readonly #state: RunState;
   readonly #getAdapter: (id: Adapter) => CliAdapter;
   readonly #now: () => number;
   readonly #validator = new OutputValidator();
+
+  // The concurrent race: edge signals, in-flight nodes, and pending decisions/answers.
   readonly #signals = new Map<string, EdgeSignal>();
   readonly #running = new Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>();
   readonly #nexts = new Map<string, Promise<LoopSignal>>();
   readonly #approvals = new Map<string, Promise<LoopSignal>>();
   readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
+
+  // Running tallies and terminal flags.
   #totalUsd = 0;
   #succeededCount = 0;
   #failed = false;

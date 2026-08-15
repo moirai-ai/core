@@ -23,12 +23,17 @@ import { execute, type ExecutionContext, type RunResult } from './executor.js';
 export class Run implements RunControl {
   readonly id: string;
 
+  // Configuration and cancellation.
   readonly #baseContext: ExecutionContext;
   readonly #controller = new AbortController();
+
+  // Pending and buffered human decisions/answers (race-safe against gate registration).
   readonly #pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
   readonly #bufferedDecisions = new Map<string, ApprovalDecision>();
   readonly #pendingAnswers = new Map<string, (value: JsonValue) => void>();
   readonly #bufferedAnswers = new Map<string, JsonValue>();
+
+  // The replayable event stream shared with `events()` consumers.
   readonly #buffer: MoiraiEvent[] = [];
   #wakeups: (() => void)[] = [];
   #closed = false;
@@ -83,16 +88,6 @@ export class Run implements RunControl {
 
       if (owned !== undefined) await owned.close();
     }
-  }
-
-  #needsClarify(): boolean {
-    return this.#baseContext.flow.nodes.some(
-      (node) => node.type === NodeType.Agent && node.interaction?.clarify === true,
-    );
-  }
-
-  #socketPath(): string {
-    return path.join(tmpdir(), `moirai-${this.id}-${randomUUID()}.sock`);
   }
 
   /** Stream the run's events; may be consumed by more than one reader, each from the start. */
@@ -174,6 +169,16 @@ export class Run implements RunControl {
 
       this.#pendingAnswers.set(question.nodeId, resolve);
     });
+  }
+
+  #needsClarify(): boolean {
+    return this.#baseContext.flow.nodes.some(
+      (node) => node.type === NodeType.Agent && node.interaction?.clarify === true,
+    );
+  }
+
+  #socketPath(): string {
+    return path.join(tmpdir(), `moirai-${this.id}-${randomUUID()}.sock`);
   }
 
   #decide(nodeId: string, decision: ApprovalDecision): void {
