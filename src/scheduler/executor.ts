@@ -28,7 +28,12 @@ import {
   buildRouterInvocationRequest,
   type InvocationBuildContext,
 } from './caller.js';
-import { type ApprovalDecision, type RunControl } from './control.js';
+import {
+  type ApprovalDecision,
+  type ClarifyBridge,
+  type PendingQuestion,
+  type RunControl,
+} from './control.js';
 import { buildGraph, type FlowGraph, forwardIncoming, loopBody } from './graph.js';
 import { OutputValidator } from './output.js';
 import { RunState } from './state.js';
@@ -48,6 +53,7 @@ export interface ExecutionContext {
   addDirs?: readonly string[];
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
+  clarify?: ClarifyBridge;
   spawn?: Spawner;
   signal?: AbortSignal;
   now?: () => number;
@@ -70,10 +76,12 @@ enum EdgeSignal {
 type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
 type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
 
-/** A resolved wait in the scheduler's race: either a node's next event or an approval decision. */
+/** A resolved wait in the scheduler's race: a node event, a decision, a question, or an answer. */
 type LoopSignal =
   | { kind: 'node'; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
-  | { kind: 'approval'; nodeId: string; decision: ApprovalDecision };
+  | { kind: 'approval'; nodeId: string; decision: ApprovalDecision }
+  | { kind: 'question'; pending: PendingQuestion | null }
+  | { kind: 'answer'; nodeId: string; pending: PendingQuestion; value: JsonValue };
 
 /** Mutable bookkeeping threaded through the scheduler's helpers for a single run. */
 interface Scheduler {
@@ -84,6 +92,7 @@ interface Scheduler {
   readonly running: Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>;
   readonly nexts: Map<string, Promise<LoopSignal>>;
   readonly approvals: Map<string, Promise<LoopSignal>>;
+  readonly answers: Map<string, Promise<LoopSignal>>;
   readonly pendingOutcomes: Map<string, SucceededOutcome>;
   readonly getAdapter: (id: Adapter) => CliAdapter;
   readonly validator: OutputValidator;
@@ -110,6 +119,7 @@ export async function* execute(context: ExecutionContext): AsyncGenerator<Moirai
     running: new Map(),
     nexts: new Map(),
     approvals: new Map(),
+    answers: new Map(),
     pendingOutcomes: new Map(),
     getAdapter: context.getAdapter ?? defaultGetAdapter,
     validator: new OutputValidator(),
@@ -123,11 +133,39 @@ export async function* execute(context: ExecutionContext): AsyncGenerator<Moirai
 
   yield { type: EventType.RunStarted, runId: context.runId, flowId: context.flow.id };
 
+  const questions = context.clarify?.questions()[Symbol.asyncIterator]();
+  let questionNext = questions !== undefined ? primeQuestion(questions) : undefined;
+
   try {
     for (const entryId of graph.entry) yield* begin(scheduler, entryId);
 
-    while (scheduler.nexts.size > 0 || scheduler.approvals.size > 0) {
-      const signal = await Promise.race([...scheduler.nexts.values(), ...scheduler.approvals.values()]);
+    while (scheduler.nexts.size > 0 || scheduler.approvals.size > 0 || scheduler.answers.size > 0) {
+      const waits = [
+        ...scheduler.nexts.values(),
+        ...scheduler.approvals.values(),
+        ...scheduler.answers.values(),
+      ];
+
+      if (questionNext !== undefined) waits.push(questionNext);
+
+      const signal = await Promise.race(waits);
+
+      if (signal.kind === 'question') {
+        if (signal.pending === null || questions === undefined) {
+          questionNext = undefined;
+        } else {
+          questionNext = primeQuestion(questions);
+          yield* onQuestion(scheduler, signal.pending);
+        }
+        continue;
+      }
+
+      if (signal.kind === 'answer') {
+        scheduler.answers.delete(signal.nodeId);
+        signal.pending.respond(signal.value);
+        yield scheduler.state.enter(signal.nodeId, NodeState.Running);
+        continue;
+      }
 
       if (signal.kind === 'approval') {
         scheduler.approvals.delete(signal.nodeId);
@@ -288,6 +326,36 @@ function* resolveApproval(
 
   yield* signalOutgoing(scheduler, nodeId, (edge) =>
     edge.id === rejectEdge.id ? EdgeSignal.Fire : EdgeSignal.Skip,
+  );
+}
+
+/** Surface a mid-node question, marking the node `AwaitingInput` and awaiting the answer. */
+function* onQuestion(scheduler: Scheduler, pending: PendingQuestion): Generator<MoiraiEvent> {
+  const { nodeId, prompt, options, allowFreeform } = pending.question;
+  const control = scheduler.context.control;
+
+  if (control === undefined) {
+    pending.respond(null);
+    return;
+  }
+
+  yield scheduler.state.enter(nodeId, NodeState.AwaitingInput);
+  yield { type: EventType.NodeQuestion, nodeId, prompt, options, allowFreeform };
+
+  scheduler.answers.set(
+    nodeId,
+    control.requestAnswer(pending.question).then(
+      (value): LoopSignal => ({ kind: 'answer', nodeId, pending, value }),
+      (): LoopSignal => ({ kind: 'answer', nodeId, pending, value: null }),
+    ),
+  );
+}
+
+/** Pull the next question from the bridge, tagged for the race (`null` once the stream ends). */
+function primeQuestion(questions: AsyncIterator<PendingQuestion>): Promise<LoopSignal> {
+  return questions.next().then(
+    (result): LoopSignal => ({ kind: 'question', pending: result.done === true ? null : result.value }),
+    (): LoopSignal => ({ kind: 'question', pending: null }),
   );
 }
 

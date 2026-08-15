@@ -1,5 +1,10 @@
-import { type MoiraiEvent } from '../runs/model.js';
-import { type ApprovalDecision, type ApprovalRequest, type RunControl } from './control.js';
+import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
+import {
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type ClarifyQuestion,
+  type RunControl,
+} from './control.js';
 import { execute, type ExecutionContext, type RunResult } from './executor.js';
 
 /**
@@ -15,6 +20,8 @@ export class Run implements RunControl {
   private readonly controller = new AbortController();
   private readonly pendingApprovals = new Map<string, (decision: ApprovalDecision) => void>();
   private readonly bufferedDecisions = new Map<string, ApprovalDecision>();
+  private readonly pendingAnswers = new Map<string, (value: JsonValue) => void>();
+  private readonly bufferedAnswers = new Map<string, JsonValue>();
   private readonly buffer: MoiraiEvent[] = [];
   private wakeups: (() => void)[] = [];
   private closed = false;
@@ -71,13 +78,28 @@ export class Run implements RunControl {
     this.decide(nodeId, { approved: false, reason: options.reason });
   }
 
+  /** Answer a node's mid-run `ask_user` question, letting the agent continue in the same session. */
+  answer(nodeId: string, value: JsonValue): void {
+    const resolve = this.pendingAnswers.get(nodeId);
+
+    if (resolve !== undefined) {
+      this.pendingAnswers.delete(nodeId);
+      resolve(value);
+      return;
+    }
+
+    this.bufferedAnswers.set(nodeId, value);
+  }
+
   /** Cancel the run: abort in-flight nodes and release anything waiting on a decision. */
   cancel(): void {
     this.controller.abort();
 
     for (const [, resolve] of this.pendingApprovals) resolve({ approved: false, reason: 'run canceled' });
+    for (const [, resolve] of this.pendingAnswers) resolve(null);
 
     this.pendingApprovals.clear();
+    this.pendingAnswers.clear();
   }
 
   /** {@link RunControl}: the executor awaits a decision that `approve`/`reject`/`cancel` resolve. */
@@ -92,6 +114,21 @@ export class Run implements RunControl {
       }
 
       this.pendingApprovals.set(request.nodeId, resolve);
+    });
+  }
+
+  /** {@link RunControl}: the executor awaits an answer that `answer`/`cancel` resolve. */
+  requestAnswer(question: ClarifyQuestion): Promise<JsonValue> {
+    return new Promise((resolve) => {
+      const buffered = this.bufferedAnswers.get(question.nodeId);
+
+      if (buffered !== undefined) {
+        this.bufferedAnswers.delete(question.nodeId);
+        resolve(buffered);
+        return;
+      }
+
+      this.pendingAnswers.set(question.nodeId, resolve);
     });
   }
 

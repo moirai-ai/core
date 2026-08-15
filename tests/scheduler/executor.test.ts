@@ -95,7 +95,10 @@ function scriptNode(id: string): unknown {
 }
 
 function decidingControl(approved: boolean, reason?: string): RunControl {
-  return { requestApproval: () => Promise.resolve({ approved, reason }) };
+  return {
+    requestApproval: () => Promise.resolve({ approved, reason }),
+    requestAnswer: () => Promise.resolve(null),
+  };
 }
 
 function edge(from: string, to: string): unknown {

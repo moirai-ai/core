@@ -7,7 +7,8 @@ import {
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
 import { BinarySource, type CliAdapter, type RunSummary } from '../../src/runner/adapter.js';
-import { EventType, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import { EventType, type JsonValue, type MoiraiEvent, NodeState, RunStatus } from '../../src/runs/model.js';
+import { type ClarifyBridge } from '../../src/scheduler/control.js';
 import { type RunResult } from '../../src/scheduler/executor.js';
 import { createRun, type Run } from '../../src/scheduler/run.js';
 
@@ -116,5 +117,67 @@ describe('Run', () => {
 
     expect(result.status).toBe(RunStatus.Canceled);
     expect(finalStates(events).b).toBeUndefined();
+  });
+
+  it('pauses a node for a clarify question and resumes it with the answer', async () => {
+    let deliver: (value: JsonValue) => void = () => {};
+    const answered = new Promise<JsonValue>((resolve) => {
+      deliver = resolve;
+    });
+
+    const bridge: ClarifyBridge = {
+      async *questions() {
+        yield {
+          question: { nodeId: 'a', prompt: 'Which option?', allowFreeform: true },
+          respond: (value) => deliver(value),
+        };
+      },
+    };
+
+    const adapter: CliAdapter = {
+      id: Adapter.ClaudeCli,
+      capabilities: ADAPTER_CAPABILITIES[Adapter.ClaudeCli],
+      resolveBinary: () => ({ path: 'claude', source: BinarySource.Path }),
+      buildInvocation: () => ({ argv: [] }),
+      async *run(): AsyncGenerator<MoiraiEvent, RunSummary> {
+        const picked = await answered;
+        return { isError: false, usd: 0, output: { picked } };
+      },
+    };
+
+    const run = createRun({
+      flow: FLOW_SCHEMA.parse({
+        version: 1,
+        id: 'f',
+        name: 'F',
+        entry: ['a'],
+        nodes: [agentNode('a')],
+        edges: [],
+      }),
+      config: CONFIG_SCHEMA.parse({ version: 1 }),
+      agents: new Map([['claude', agentDefinition]]),
+      tools: new Map(),
+      runId: 'run-1',
+      getAdapter: () => adapter,
+      clarify: bridge,
+      now: () => 0,
+    });
+
+    const events: MoiraiEvent[] = [];
+    const collecting = (async () => {
+      for await (const event of run.events()) {
+        events.push(event);
+        if (event.type === EventType.NodeQuestion) run.answer(event.nodeId, 'B');
+      }
+    })();
+    const result = await run.start();
+    await collecting;
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(result.outputs.a).toEqual({ picked: 'B' });
+    expect(events.some((e) => e.type === EventType.NodeQuestion && e.prompt === 'Which option?')).toBe(true);
+    expect(
+      events.some((e) => e.type === EventType.NodeStateChanged && e.nodeId === 'a' && e.state === NodeState.AwaitingInput),
+    ).toBe(true);
   });
 });
