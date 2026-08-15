@@ -650,7 +650,7 @@ export class Scheduler {
       signal: this.#context.signal,
     });
 
-    if (summary.sessionId !== undefined) this.#state.setSessionId(node.id, summary.sessionId);
+    if (summary.sessionId !== undefined) this.#state.setActiveSession(node.id, summary.sessionId);
 
     if (summary.isError) return { ok: false };
 

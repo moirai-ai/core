@@ -17,6 +17,13 @@ export interface RunStateOptions {
  * that downstream prompts and edge conditions resolve against.
  */
 export class RunState {
+  static readonly #TERMINAL_STATES = new Set([
+    NodeState.Succeeded,
+    NodeState.Failed,
+    NodeState.Skipped,
+    NodeState.Canceled,
+  ]);
+
   // Run-wide inputs, fixed for the run.
   readonly vars: Record<string, VarValue>;
   readonly input?: JsonValue;
@@ -26,7 +33,10 @@ export class RunState {
   readonly #answers = new Map<string, JsonValue>();
   readonly #states = new Map<string, NodeState>();
   readonly #iterations = new Map<string, number>();
-  readonly #sessionIds = new Map<string, string>();
+
+  // Adapter sessions: the one a node runs in now, and the one its last finished run used.
+  readonly #activeSessions = new Map<string, string>();
+  readonly #lastSessions = new Map<string, string>();
 
   constructor(flow: Flow, options: RunStateOptions = {}) {
     this.vars = options.vars ?? {};
@@ -45,11 +55,13 @@ export class RunState {
   /** Set a node's lifecycle state without announcing it; used for silent resets such as re-arm. */
   setState(nodeId: string, state: NodeState): void {
     this.#states.set(nodeId, state);
+
+    if (RunState.#TERMINAL_STATES.has(state)) this.closeSession(nodeId);
   }
 
   /** Transition a node to a new lifecycle state and produce the event announcing the change. */
   enter(nodeId: string, state: NodeState): MoiraiEvent {
-    this.#states.set(nodeId, state);
+    this.setState(nodeId, state);
 
     return {
       type: EventType.NodeStateChanged,
@@ -84,12 +96,31 @@ export class RunState {
     this.#answers.set(nodeId, answer);
   }
 
-  sessionIdOf(nodeId: string): string | undefined {
-    return this.#sessionIds.get(nodeId);
+  /** The session a node is running in right now — what re-entering an unfinished node resumes. */
+  activeSessionOf(nodeId: string): string | undefined {
+    return this.#activeSessions.get(nodeId);
   }
 
-  setSessionId(nodeId: string, sessionId: string): void {
-    this.#sessionIds.set(nodeId, sessionId);
+  setActiveSession(nodeId: string, sessionId: string): void {
+    this.#activeSessions.set(nodeId, sessionId);
+  }
+
+  /** The session of a node's last finished run — what an explicit `session: resume` continues. */
+  lastSessionOf(nodeId: string): string | undefined {
+    return this.#lastSessions.get(nodeId);
+  }
+
+  /**
+   * Scratch the session a node ran in, keeping it only as its last one. A node that finishes lets
+   * go of its context, so the next iteration of a looping node starts a fresh one.
+   */
+  closeSession(nodeId: string): void {
+    const sessionId = this.#activeSessions.get(nodeId);
+
+    if (sessionId === undefined) return;
+
+    this.#activeSessions.delete(nodeId);
+    this.#lastSessions.set(nodeId, sessionId);
   }
 
   /** The run-state a node's prompt is templated against. */

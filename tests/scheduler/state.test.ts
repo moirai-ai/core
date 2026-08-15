@@ -57,15 +57,49 @@ describe('RunState', () => {
     expect(state.stateOf('b')).toBe(NodeState.Skipped);
   });
 
-  it('records outputs, answers, and session ids', () => {
+  it('records outputs, answers, and the session a node runs in', () => {
     const state = new RunState(twoNodeFlow());
 
     state.setOutput('a', { status: 'passed' });
     state.setAnswer('b', 'choice');
-    state.setSessionId('a', 'sess-1');
+    state.setActiveSession('a', 'sess-1');
 
     expect(state.outputOf('a')).toEqual({ status: 'passed' });
-    expect(state.sessionIdOf('a')).toBe('sess-1');
+    expect(state.activeSessionOf('a')).toBe('sess-1');
+    expect(state.lastSessionOf('a')).toBeUndefined();
+  });
+
+  it('scratches a node session when the node finishes, keeping it as its last one', () => {
+    const state = new RunState(twoNodeFlow());
+
+    state.setActiveSession('a', 'sess-1');
+    state.enter('a', NodeState.Succeeded);
+
+    expect(state.activeSessionOf('a')).toBeUndefined();
+    expect(state.lastSessionOf('a')).toBe('sess-1');
+  });
+
+  it('keeps a running node its session, so an unfinished node can be re-entered', () => {
+    const state = new RunState(twoNodeFlow());
+
+    state.setActiveSession('a', 'sess-1');
+    state.enter('a', NodeState.Running);
+    state.setState('a', NodeState.Pending);
+
+    expect(state.activeSessionOf('a')).toBe('sess-1');
+  });
+
+  it('starts a looping node on a fresh session each iteration', () => {
+    const state = new RunState(twoNodeFlow());
+
+    state.setActiveSession('a', 'sess-1');
+    state.enter('a', NodeState.Succeeded);
+    state.setState('a', NodeState.Pending);
+    state.enterIteration('a');
+    state.setActiveSession('a', 'sess-2');
+
+    expect(state.activeSessionOf('a')).toBe('sess-2');
+    expect(state.lastSessionOf('a')).toBe('sess-1');
   });
 
   it('exposes a template context built from outputs, answers, vars, and input', () => {
