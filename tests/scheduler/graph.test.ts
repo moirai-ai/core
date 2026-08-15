@@ -1,5 +1,6 @@
 import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
-import { buildGraph, forwardIncoming, GraphError, loopBody } from '../../src/scheduler/graph.js';
+import { GraphError } from '../../src/scheduler/graph-error.js';
+import { FlowGraph } from '../../src/scheduler/graph.js';
 
 function node(id: string): unknown {
   return { id, name: id, type: NodeType.Agent, agent: 'claude', prompt: 'p', outputSchema: {} };
@@ -13,9 +14,9 @@ function flow(input: { entry: string[]; nodes: unknown[]; edges: unknown[] }): F
   return FLOW_SCHEMA.parse({ version: 1, id: 'f', name: 'F', ...input });
 }
 
-describe('buildGraph', () => {
+describe('FlowGraph', () => {
   it('indexes adjacency for a linear flow with no back-edges', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c')],
@@ -30,7 +31,7 @@ describe('buildGraph', () => {
   });
 
   it('classifies a loop-closing edge as a back-edge', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c')],
@@ -39,11 +40,11 @@ describe('buildGraph', () => {
     );
 
     expect([...graph.backEdgeIds]).toEqual(['c-b']);
-    expect(forwardIncoming(graph, 'b').map((e) => e.id)).toEqual(['a-b']);
+    expect(graph.forwardIncoming('b').map((e) => e.id)).toEqual(['a-b']);
   });
 
   it('classifies a self-loop as a back-edge', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }),
     );
 
@@ -51,7 +52,7 @@ describe('buildGraph', () => {
   });
 
   it('keeps every incoming edge of a wait-all join as a forward edge', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c'), node('d')],
@@ -59,33 +60,33 @@ describe('buildGraph', () => {
       }),
     );
 
-    expect(forwardIncoming(graph, 'd').map((e) => e.id)).toEqual(['b-d', 'c-d']);
+    expect(graph.forwardIncoming('d').map((e) => e.id)).toEqual(['b-d', 'c-d']);
     expect(graph.backEdgeIds.size).toBe(0);
   });
 
   it('throws for an entry that is not a node', () => {
     expect(() => flow({ entry: ['ghost'], nodes: [node('a')], edges: [] })).not.toThrow();
     expect(() =>
-      buildGraph(flow({ entry: ['ghost'], nodes: [node('a')], edges: [] })),
+      new FlowGraph(flow({ entry: ['ghost'], nodes: [node('a')], edges: [] })),
     ).toThrow(GraphError);
   });
 
   it('throws for an edge pointing to an unknown node', () => {
     expect(() =>
-      buildGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'ghost')] })),
+      new FlowGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'ghost')] })),
     ).toThrow(GraphError);
   });
 
   it('throws for a duplicate node id', () => {
     expect(() =>
-      buildGraph(flow({ entry: ['a'], nodes: [node('a'), node('a')], edges: [] })),
+      new FlowGraph(flow({ entry: ['a'], nodes: [node('a'), node('a')], edges: [] })),
     ).toThrow(GraphError);
   });
 });
 
 describe('loopBody', () => {
   it('returns the nodes on the forward path from the loop header to the back-edge source', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c')],
@@ -93,11 +94,11 @@ describe('loopBody', () => {
       }),
     );
 
-    expect([...loopBody(graph, 'c-b')].toSorted()).toEqual(['b', 'c']);
+    expect([...graph.loopBody('c-b')].toSorted()).toEqual(['b', 'c']);
   });
 
   it('excludes the loop exit branch and everything upstream of the header', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c'), node('d'), node('e')],
@@ -105,11 +106,11 @@ describe('loopBody', () => {
       }),
     );
 
-    expect([...loopBody(graph, 'd-b')].toSorted()).toEqual(['b', 'c', 'd']);
+    expect([...graph.loopBody('d-b')].toSorted()).toEqual(['b', 'c', 'd']);
   });
 
   it('keeps parallel loops that share a header separate', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({
         entry: ['a'],
         nodes: [node('a'), node('b'), node('c')],
@@ -118,21 +119,21 @@ describe('loopBody', () => {
     );
 
     expect([...graph.backEdgeIds].toSorted()).toEqual(['b-a', 'c-a']);
-    expect([...loopBody(graph, 'b-a')].toSorted()).toEqual(['a', 'b']);
-    expect([...loopBody(graph, 'c-a')].toSorted()).toEqual(['a', 'c']);
+    expect([...graph.loopBody('b-a')].toSorted()).toEqual(['a', 'b']);
+    expect([...graph.loopBody('c-a')].toSorted()).toEqual(['a', 'c']);
   });
 
   it('returns the single node of a self-loop', () => {
-    const graph = buildGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }));
+    const graph = new FlowGraph(flow({ entry: ['a'], nodes: [node('a')], edges: [edge('a', 'a')] }));
 
-    expect([...loopBody(graph, 'a-a')]).toEqual(['a']);
+    expect([...graph.loopBody('a-a')]).toEqual(['a']);
   });
 
   it('throws for an edge that is not a back-edge', () => {
-    const graph = buildGraph(
+    const graph = new FlowGraph(
       flow({ entry: ['a'], nodes: [node('a'), node('b')], edges: [edge('a', 'b')] }),
     );
 
-    expect(() => loopBody(graph, 'a-b')).toThrow(GraphError);
+    expect(() => graph.loopBody('a-b')).toThrow(GraphError);
   });
 });

@@ -35,7 +35,7 @@ import {
   type PendingQuestion,
   type RunControl,
 } from './control.js';
-import { buildGraph, type FlowGraph, forwardIncoming, loopBody } from './graph.js';
+import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
 import { RunState } from './state.js';
 
@@ -112,7 +112,7 @@ interface Scheduler {
  * gate pauses for a decision from the control channel without stalling the other branches.
  */
 export async function* execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
-  const graph = buildGraph(context.flow);
+  const graph = new FlowGraph(context.flow);
   const scheduler: Scheduler = {
     context,
     graph,
@@ -408,7 +408,7 @@ function* maybeBeginForward(scheduler: Scheduler, nodeId: string): Generator<Moi
 
   if (scheduler.state.stateOf(nodeId) !== NodeState.Pending) return;
 
-  const incoming = forwardIncoming(scheduler.graph, nodeId);
+  const incoming = scheduler.graph.forwardIncoming(nodeId);
 
   if (incoming.length === 0) return;
 
@@ -463,7 +463,7 @@ function resetLoop(scheduler: Scheduler, headerId: string, backEdges: readonly E
   const body = new Set<string>();
 
   for (const edge of backEdges) {
-    for (const nodeId of loopBody(scheduler.graph, edge.id)) body.add(nodeId);
+    for (const nodeId of scheduler.graph.loopBody(edge.id)) body.add(nodeId);
   }
 
   for (const nodeId of body) {
