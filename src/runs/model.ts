@@ -29,6 +29,15 @@ export enum NodeState {
   Canceled = 'canceled',
 }
 
+/**
+ * Whether an edge delivered a run token or a skip token to its target. Part of a run's persisted
+ * state: the signals a run collected are what its wait-all joins and loop re-arms are rebuilt from.
+ */
+export enum EdgeSignal {
+  Fire = 'fire',
+  Skip = 'skip',
+}
+
 /** Terminal status of a finished run. */
 export enum RunStatus {
   Succeeded = 'succeeded',

@@ -14,6 +14,7 @@ import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { type Spawner } from '../runner/process.js';
 import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
 import {
+  EdgeSignal,
   EventType,
   type JsonValue,
   type MoiraiEvent,
@@ -64,12 +65,6 @@ export interface RunResult {
   status: RunStatus;
   totals: RunTotals;
   outputs: Record<string, JsonValue>;
-}
-
-/** Whether an edge delivers a run token or a skip token to its target. */
-enum EdgeSignal {
-  Fire = 'fire',
-  Skip = 'skip',
 }
 
 /** The result of running one node: its output (on success) or a reason (on failure). */
