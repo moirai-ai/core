@@ -22,7 +22,7 @@ export enum SystemPromptMode {
   Replace = 'replace',
 }
 
-/** Whether an agent node starts a fresh session or resumes its previous one. */
+/** Whether an invocation starts a fresh adapter session or continues an earlier one. */
 export enum SessionMode {
   Fresh = 'fresh',
   Resume = 'resume',
@@ -87,7 +87,11 @@ export const AGENT_NODE_SCHEMA = z.strictObject({
   /** Ids of tools to attach; must be a subset of the agent's available tools. */
   tools: z.array(z.string()).optional(),
   prompt: z.string(),
-  session: z.enum(SessionMode).optional(),
+  /**
+   * Whether the node keeps its context between iterations. Off, so a node reached again — by a
+   * loop, or by a fresh signal — starts with a clean context rather than reading its own past runs.
+   */
+  keepContext: z.boolean().default(false),
   interaction: z.strictObject({ clarify: z.boolean().optional() }).optional(),
 });
 export type AgentNode = z.infer<typeof AGENT_NODE_SCHEMA>;

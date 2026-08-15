@@ -437,13 +437,13 @@ describe('Scheduler.execute', () => {
     ]);
   });
 
-  it('carries a session across iterations for a node that asks to resume', async () => {
+  it('carries a session across iterations for a node that keeps its context', async () => {
     const requests: InvocationRequest[] = [];
 
     await drive(
       flow({
         entry: ['work'],
-        nodes: [agentNode('work', { session: SessionMode.Resume })],
+        nodes: [agentNode('work', { keepContext: true })],
         edges: [conditionalEdge('work', 'work', 'outputs.work.n < 3')],
       }),
       recordingAdapter(requests),

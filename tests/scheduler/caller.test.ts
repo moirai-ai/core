@@ -77,7 +77,7 @@ describe('buildInvocationRequest', () => {
     expect(request.guards).toBeUndefined();
   });
 
-  it('applies node overrides, tools, session, and CLI-enforced guards', () => {
+  it('applies node overrides, tools, and CLI-enforced guards', () => {
     const request = buildInvocationRequest(
       agentNode({
         id: 'review',
@@ -87,7 +87,7 @@ describe('buildInvocationRequest', () => {
         thinking: true,
         systemPrompt: { mode: 'append', text: 'Be strict.' },
         tools: ['Read', 'execute_sql'],
-        session: SessionMode.Resume,
+        keepContext: true,
         guards: { maxTurns: 20, maxBudgetUsd: 1.5, timeoutMs: 1000 },
       }),
       context(),

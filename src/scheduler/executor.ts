@@ -8,7 +8,6 @@ import {
   type FlowNode,
   NodeType,
   type RouterNode,
-  SessionMode,
 } from '../flows/model.js';
 import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
 import { type RunStore } from '../history/store.js';
@@ -828,15 +827,15 @@ export class Scheduler {
 
   /**
    * The session a node is to continue: the one it was interrupted in when it is being re-entered,
-   * or its last one when the node asks to carry its context across iterations. A node that simply
-   * runs again — the usual case, and every iteration of a loop — continues nothing.
+   * or its last one when the node keeps its context. A node that simply runs again — the usual
+   * case, and every iteration of a loop — continues nothing.
    */
   #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
     const active = this.#state.activeSessionOf(node.id);
 
     if (active !== undefined) return active;
 
-    if (node.type !== NodeType.Agent || node.session !== SessionMode.Resume) return undefined;
+    if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
 
     return this.#state.lastSessionOf(node.id);
   }
