@@ -1,0 +1,114 @@
+import { type FileHandle, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+import { type MoiraiEvent } from '../runs/model.js';
+import { validate } from '../utils/validation.js';
+import { HistoryError } from './history-error.js';
+import { RUN_SNAPSHOT_SCHEMA, type RunSnapshot } from './model.js';
+import { type RunStore } from './store.js';
+
+/** Which run's history to work with, under a `.moirai` directory. */
+export interface RunHistoryLocation {
+  /** The `.moirai` directory the history lives under. */
+  dir: string;
+  flowId: string;
+  runId: string;
+}
+
+const EVENTS_FILE = 'events.jsonl';
+const STATE_FILE = 'state.json';
+
+/**
+ * A {@link RunStore} kept on disk under `<dir>/history/<flowId>/<runId>`: events are appended to
+ * `events.jsonl` as they are emitted, and the checkpoint is written to `state.json` through a
+ * temporary file and a rename, so a process that dies mid-write leaves the previous one intact.
+ * Checkpoints written while one is still being flushed collapse into a single later write — only
+ * the newest state matters.
+ */
+export class FileRunStore implements RunStore {
+  readonly #runDir: string;
+  readonly #events: FileHandle;
+
+  #appends: Promise<void> = Promise.resolve();
+  #pending: RunSnapshot | undefined;
+  #saving: Promise<void> | undefined;
+
+  private constructor(runDir: string, events: FileHandle) {
+    this.#runDir = runDir;
+    this.#events = events;
+  }
+
+  /** Create the run's history directory and open its event log for appending. */
+  static async open(location: RunHistoryLocation): Promise<FileRunStore> {
+    const runDir = FileRunStore.runDirOf(location);
+
+    await mkdir(runDir, { recursive: true });
+
+    return new FileRunStore(runDir, await open(path.join(runDir, EVENTS_FILE), 'a'));
+  }
+
+  /** Read the checkpoint a run was left at, validated against the current snapshot layout. */
+  static async read(location: RunHistoryLocation): Promise<RunSnapshot> {
+    const statePath = path.join(FileRunStore.runDirOf(location), STATE_FILE);
+    let content: string;
+
+    try {
+      content = await readFile(statePath, 'utf8');
+    } catch (error) {
+      throw new HistoryError(`Run "${location.runId}" has no checkpoint at ${statePath}.`, {
+        cause: error,
+      });
+    }
+
+    return validate(RUN_SNAPSHOT_SCHEMA, FileRunStore.#parse(content, statePath), statePath);
+  }
+
+  /** Where a run's history is kept: `<dir>/history/<flowId>/<runId>`. */
+  static runDirOf(location: RunHistoryLocation): string {
+    return path.join(location.dir, 'history', location.flowId, location.runId);
+  }
+
+  append(event: MoiraiEvent): Promise<void> {
+    this.#appends = this.#appends.then(async () => {
+      await this.#events.write(`${JSON.stringify(event)}\n`);
+    });
+
+    return this.#appends;
+  }
+
+  save(snapshot: RunSnapshot): Promise<void> {
+    this.#pending = snapshot;
+    this.#saving ??= this.#flush();
+
+    return this.#saving;
+  }
+
+  async close(): Promise<void> {
+    await this.#saving;
+    await this.#appends;
+    await this.#events.close();
+  }
+
+  /** Write pending checkpoints until none is left, so a burst of saves costs one write. */
+  async #flush(): Promise<void> {
+    while (this.#pending !== undefined) {
+      const snapshot = this.#pending;
+      const tempPath = path.join(this.#runDir, `${STATE_FILE}.tmp`);
+
+      this.#pending = undefined;
+
+      await writeFile(tempPath, `${JSON.stringify(snapshot, null, 2)}\n`);
+      await rename(tempPath, path.join(this.#runDir, STATE_FILE));
+    }
+
+    this.#saving = undefined;
+  }
+
+  static #parse(content: string, source: string): unknown {
+    try {
+      return JSON.parse(content);
+    } catch (error) {
+      throw new HistoryError(`Checkpoint ${source} is not valid JSON.`, { cause: error });
+    }
+  }
+}
