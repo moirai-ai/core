@@ -259,7 +259,11 @@ export class Scheduler {
     return this.#elapsedBefore + (this.#now() - this.#startedAt);
   }
 
-  /** Run the flow to completion, streaming events and returning the run result. */
+  /**
+   * Run the flow to completion, streaming events and returning the run result. Every wait is
+   * merged into one race; a wait that resolved just as its node was paused is left in its map,
+   * unhandled until the pause lifts, so nothing acts on a held node.
+   */
   async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
     this.#startedAt = this.#now();
 
@@ -288,8 +292,6 @@ export class Scheduler {
 
         const signal = await Promise.race(waits);
 
-        // A wait that resolved just as its node was paused stays in its map, unhandled until the
-        // pause lifts, so nothing acts on a held node.
         if ('nodeId' in signal && this.#isPaused(signal.nodeId)) continue;
 
         switch (signal.kind) {

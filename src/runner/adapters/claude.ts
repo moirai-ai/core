@@ -78,6 +78,8 @@ export function resolveClaudeBinary(options: ResolveBinaryOptions = {}): Resolve
 /**
  * Map a normalized invocation request onto `claude` headless flags. The prompt is passed on
  * stdin (`claude -p` with no positional argument); `thinking` appends an ultrathink trigger.
+ * A session the CLI may not persist is asked for with `--no-session-persistence`, which leaves
+ * an interrupted node only restartable, never re-enterable.
  */
 export function buildClaudeInvocation(request: InvocationRequest): InvocationSpec {
   const argv = [
@@ -129,7 +131,6 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
     argv.push('--resume', request.session.id);
   }
 
-  // Without persisted sessions an interrupted node can only be restarted, never re-entered.
   if (request.session?.persist === false) argv.push('--no-session-persistence');
 
   const stdin = request.thinking === true ? `${request.prompt}\n\nultrathink` : request.prompt;
