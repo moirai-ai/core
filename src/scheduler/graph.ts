@@ -1,11 +1,17 @@
-import { type Edge, type Flow, type FlowNode } from '../flows/model.js';
+import {
+  type Edge,
+  type Flow,
+  type FlowIssue,
+  FlowIssueCode,
+  type FlowNode,
+} from '../flows/model.js';
 import { GraphError } from './graph-error.js';
 
 /**
  * A validated flow graph: node and edge indexes, adjacency in both directions, and the set of
  * loop back-edges (loop-closing edges found by a depth-first search from the entry nodes). The
- * constructor validates the flow and throws a {@link GraphError} on a duplicate id, a dangling
- * edge, or a bad entry.
+ * constructor throws a {@link GraphError} on the first problem {@link FlowGraph.issuesOf} finds,
+ * which is the same check an editor runs to list them all.
  */
 export class FlowGraph {
   readonly nodes: ReadonlyMap<string, FlowNode>;
@@ -17,11 +23,12 @@ export class FlowGraph {
   readonly backEdgeIds: ReadonlySet<string>;
 
   constructor(flow: Flow) {
-    const nodes = FlowGraph.#indexNodes(flow);
-    const edges = FlowGraph.#indexEdges(flow, nodes);
+    const [firstIssue] = FlowGraph.issuesOf(flow);
 
-    FlowGraph.#validateEntry(flow, nodes);
+    if (firstIssue !== undefined) throw new GraphError(firstIssue.message);
 
+    const nodes = new Map(flow.nodes.map((node): [string, FlowNode] => [node.id, node]));
+    const edges = new Map(flow.edges.map((edge): [string, Edge] => [edge.id, edge]));
     const outgoing = new Map<string, Edge[]>();
     const incoming = new Map<string, Edge[]>();
 
@@ -41,6 +48,74 @@ export class FlowGraph {
     this.outgoing = outgoing;
     this.incoming = incoming;
     this.backEdgeIds = FlowGraph.#classifyBackEdges(flow.entry, outgoing);
+  }
+
+  /**
+   * Everything structurally wrong with a flow, in reading order: ids used twice, edges hanging off
+   * nothing, an entry that names no node. Reported rather than thrown, so an editor can show a
+   * half-written graph's problems at once while a run refuses on the first of them.
+   */
+  static issuesOf(flow: Flow): FlowIssue[] {
+    const issues: FlowIssue[] = [];
+    const nodeIds = new Set<string>();
+    const edgeIds = new Set<string>();
+
+    for (const node of flow.nodes) {
+      if (nodeIds.has(node.id)) {
+        issues.push({
+          code: FlowIssueCode.DuplicateNodeId,
+          message: `Duplicate node id: "${node.id}".`,
+          nodeId: node.id,
+        });
+        continue;
+      }
+
+      nodeIds.add(node.id);
+    }
+
+    if (flow.entry.length === 0) {
+      issues.push({ code: FlowIssueCode.NoEntry, message: 'Flow has no entry nodes.' });
+    }
+
+    for (const entryId of flow.entry) {
+      if (nodeIds.has(entryId)) continue;
+
+      issues.push({
+        code: FlowIssueCode.UnknownEntry,
+        message: `Entry references unknown node "${entryId}".`,
+        nodeId: entryId,
+      });
+    }
+
+    for (const edge of flow.edges) {
+      if (edgeIds.has(edge.id)) {
+        issues.push({
+          code: FlowIssueCode.DuplicateEdgeId,
+          message: `Duplicate edge id: "${edge.id}".`,
+          edgeId: edge.id,
+        });
+      }
+
+      edgeIds.add(edge.id);
+
+      if (!nodeIds.has(edge.from)) {
+        issues.push({
+          code: FlowIssueCode.UnknownEdgeSource,
+          message: `Edge "${edge.id}" starts from unknown node "${edge.from}".`,
+          edgeId: edge.id,
+        });
+      }
+
+      if (!nodeIds.has(edge.to)) {
+        issues.push({
+          code: FlowIssueCode.UnknownEdgeTarget,
+          message: `Edge "${edge.id}" points to unknown node "${edge.to}".`,
+          edgeId: edge.id,
+        });
+      }
+    }
+
+    return issues;
   }
 
   /**
@@ -103,46 +178,6 @@ export class FlowGraph {
     }
 
     return seen;
-  }
-
-  static #indexNodes(flow: Flow): Map<string, FlowNode> {
-    const nodes = new Map<string, FlowNode>();
-
-    for (const node of flow.nodes) {
-      if (nodes.has(node.id)) throw new GraphError(`Duplicate node id: "${node.id}".`);
-
-      nodes.set(node.id, node);
-    }
-
-    return nodes;
-  }
-
-  static #indexEdges(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): Map<string, Edge> {
-    const edges = new Map<string, Edge>();
-
-    for (const edge of flow.edges) {
-      if (edges.has(edge.id)) throw new GraphError(`Duplicate edge id: "${edge.id}".`);
-
-      if (!nodes.has(edge.from)) {
-        throw new GraphError(`Edge "${edge.id}" starts from unknown node "${edge.from}".`);
-      }
-
-      if (!nodes.has(edge.to)) {
-        throw new GraphError(`Edge "${edge.id}" points to unknown node "${edge.to}".`);
-      }
-
-      edges.set(edge.id, edge);
-    }
-
-    return edges;
-  }
-
-  static #validateEntry(flow: Flow, nodes: ReadonlyMap<string, FlowNode>): void {
-    if (flow.entry.length === 0) throw new GraphError('Flow has no entry nodes.');
-
-    for (const entryId of flow.entry) {
-      if (!nodes.has(entryId)) throw new GraphError(`Entry references unknown node "${entryId}".`);
-    }
   }
 
   static #classifyBackEdges(

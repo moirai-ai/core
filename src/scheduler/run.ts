@@ -60,8 +60,7 @@ export class Run implements RunControl {
   /**
    * Run the flow to completion, streaming its events to `events()` consumers along the way. When
    * any node clarifies, a {@link SocketClarifyBridge} is started for the run and torn down at the
-   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller. A
-   * store given to the run is flushed and closed once the run ends.
+   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller.
    */
   async start(): Promise<RunResult> {
     // An injected bridge is owned by the caller; a self-managed one is started and closed here.
@@ -98,8 +97,6 @@ export class Run implements RunControl {
       this.#wake();
 
       if (owned !== undefined) await owned.close();
-
-      await this.#baseContext.store?.close();
     }
   }
 

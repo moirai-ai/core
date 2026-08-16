@@ -284,7 +284,9 @@ describe('Run', () => {
   it('records the run in its store and closes it at the end', async () => {
     const store = memoryStore();
 
-    const { events, result } = await driveRun(() => undefined, linearFlow(), { store });
+    const { events, result } = await driveRun(() => undefined, linearFlow(), {
+      openStore: () => Promise.resolve(store),
+    });
 
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(store.events).toEqual(events);

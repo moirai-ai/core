@@ -783,7 +783,7 @@ describe('Scheduler.execute', () => {
     const { events, result } = await drive(
       flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
       adapter,
-      { store },
+      { openStore: () => Promise.resolve(store) },
     );
     const checkpoint = store.snapshots.at(-1);
 
@@ -808,7 +808,9 @@ describe('Scheduler.execute', () => {
       },
     };
 
-    await drive(flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }), adapter, { store });
+    await drive(flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }), adapter, {
+      openStore: () => Promise.resolve(store),
+    });
 
     expect(
       store.snapshots.some(
@@ -833,7 +835,7 @@ describe('Scheduler.execute', () => {
     await drive(
       flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
       adapter,
-      { control, store },
+      { control, openStore: () => Promise.resolve(store) },
       (event) => {
         if (event.type === EventType.RunStarted) control.pause({ nodeId: 'b', reason: 'hold b' });
 
@@ -856,7 +858,7 @@ describe('Scheduler.execute', () => {
       edges: [edge('a', 'b')],
     });
 
-    await drive(twoNodes, adapter, { store });
+    await drive(twoNodes, adapter, { openStore: () => Promise.resolve(store) });
 
     const { events, result } = await drive(twoNodes, adapter, {
       snapshot: store.snapshots.at(-1),

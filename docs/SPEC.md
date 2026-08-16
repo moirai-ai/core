@@ -21,20 +21,31 @@ Human-authored config is **YAML**; machine-written run logs are JSON/JSONL.
 
 ---
 
-## 2. `.moirai/` directory (committed, except `history/`)
+## 2. `.moirai/` directories (committed, except `history/`)
+
+A workspace is a repository with a `.moirai/` directory. Beside it, the user has one of their own —
+`~/.moirai/`, relocatable with `MOIRAI_HOME` — holding what belongs to a machine rather than to a
+repository. Neither has to exist: a repository with no `.moirai` at all still runs, on the built-in
+defaults and the default `claude` agent. `Workspace.init` writes the repository one.
 
 ```
-.moirai/
-  config.yaml            # global settings (claude path, defaults, budgets, env, vars)
-  agents.yaml            # agent registry
-  tools.yaml             # tool registry
-  flows/<flow>.yaml      # one file per flow (the graph)
+<repository>/.moirai/     # this repository's settings, flows, and run history
+  config.yaml            # settings; overrides the user's, key by key (section 3.1)
+  agents.yaml            # agent registry; merged over the user's by id
+  tools.yaml             # tool registry; merged over the user's by id
+  flows/<flow>.yaml      # one file per flow (the graph) — never layered, always this repository's
   .env                   # optional, gitignored — local values for ${env:NAME}
   .gitignore             # written on init; ignores .env and history/
   history/               # gitignored by default
     <flowId>/<runId>/
       events.jsonl       # append-only event log (machine)
       state.json         # latest checkpoint for resume (machine)
+
+~/.moirai/                # the user's own layer, shared by every repository on the machine
+  config.yaml            # where `claude` lives, default model and effort, budgets
+  agents.yaml            # agents to share across repositories
+  tools.yaml             # tools to share across repositories
+  .env                   # optional — machine-local values for ${env:NAME}
 ```
 
 ---
@@ -67,6 +78,13 @@ vars:
   targetBranch: main
   dbUrl: ${env:DATABASE_URL} # secrets stay out of the committed file
 ```
+
+**Layering.** The same file may sit in the user's directory and in the repository's. They are merged
+**key by key** — the repository's value wins for the keys it sets, and everything it leaves out
+falls through to the user's, then to the schema's own defaults. That is what lets a machine-wide
+`claude.binPath` survive a repository config that only pins a model. Merging happens before
+validation, so an absent key really is absent rather than a default that overwrites. `vars` merge by
+name; `agents.yaml` and `tools.yaml` merge by `id`. Dotenv files layer the same way.
 
 **Environment & variables.** `vars` are global variables usable in nodes as
 `{{ vars.NAME }}` and in edge conditions as `vars.NAME`. String values may interpolate
@@ -399,31 +417,51 @@ JSON-RPC notifications). One protocol, two consumers.
 
 ## 12. Public `@moirai-ai/core` API (TypeScript surface)
 
+A workspace is the way in: it reads the layers of section 2 and hands out flows and runs. Reading
+touches the filesystem, so everything that does is asynchronous.
+
 ```ts
-loadConfig(dir: string): MoiraiConfig
-loadFlow(dir: string, flowId: string): Flow
-validateFlow(flow: Flow): ValidationResult
+class Workspace {
+  readonly rootDir: string; // the repository root, not its `.moirai`
+  readonly config: MoiraiConfig;
+  readonly agents: ReadonlyMap<string, AgentDefinition>;
+  readonly tools: ReadonlyMap<string, ToolDefinition>;
 
-createRun(flow: Flow, opts?: { input?: unknown; runId?: string }): Run
-resumeRun(dir: string, runId: string): Run          // rehydrate from history
+  static init(rootDir: string): Promise<InitResult>; // scaffold `.moirai/`
+  static load(rootDir: string, opts?): Promise<Workspace>;
+  static resumeRun(rootDir: string, runId: string, opts?): Promise<Run>; // from history (12.1)
 
-interface Run {
-  readonly id: string
-  events(): AsyncIterable<MoiraiEvent>               // or .on(event, cb)
-  answer(nodeId: string, value: unknown): void
-  approve(nodeId: string): void
-  reject(nodeId: string, opts?: { reason?: string }): void
-  pause(opts?: { nodeId?: string; reason?: string }): void   // no nodeId = the whole run
-  resume(opts?: { nodeId?: string; reason?: string }): void
-  cancel(): void
-  start(): Promise<RunResult>
+  loadFlow(flowId: string): Promise<Flow>;
+  listFlows(): Promise<FlowSummary[]>; // id, name, description, path
+  validateFlow(flow: Flow): FlowIssue[]; // reports, never throws
+  createRun(flow: Flow, opts?: { input?: JsonValue; runId?: string }): Run;
 }
 ```
 
-Internal modules by subsystem: **config** (config loading + env/vars resolution),
-**graph** (model/validation), **scheduler** (executor),
-**routing** (edge conditions + router decisions), **lifecycle** (HITL/guards/cancel),
-**runner** (claude runner + stream-json), **state** (run-state + history + resume).
+A run touches no file until it is started: `createRun` only assembles it, and the history it writes
+to is opened when the run starts and closed when it ends. `createRun` and `resumeRun` also take the
+injectables a caller may need to substitute —
+`getAdapter`, `spawn`, `signal`, `now` — which is how a CLI wires cancellation and how tests drive
+a run without spawning anything.
+
+```ts
+interface Run {
+  readonly id: string;
+  events(): AsyncIterable<MoiraiEvent>; // or .on(event, cb)
+  answer(nodeId: string, value: unknown): void;
+  approve(nodeId: string): void;
+  reject(nodeId: string, opts?: { reason?: string }): void;
+  pause(opts?: { nodeId?: string; reason?: string }): void; // no nodeId = the whole run
+  resume(opts?: { nodeId?: string; reason?: string }): void;
+  cancel(): void;
+  start(): Promise<RunResult>;
+}
+```
+
+Internal modules by subsystem: **workspace** (the `.moirai` layers, flows, and runs),
+**config** (schemas + env/vars resolution), **flows** (graph model and validation),
+**scheduler** (executor, run-state, HITL), **routing** (edge conditions + router decisions),
+**runner** (adapters, claude stream-json), **history** (checkpoints + event log).
 
 ### 12.1 Resuming an interrupted run
 
@@ -438,8 +476,9 @@ re-arms are rebuilt from, running totals, and the pauses in force (`{ nodeId?, r
 their promises are re-raised on rehydration). `events.jsonl` is the append-only log the UI
 replays from.
 
-**Rehydration.** `resumeRun` restores that state and hands back a `Run` that is **already
-paused run-wide** — the same hold section 8.3 describes, so recovery and an ordinary resume
+**Rehydration.** `Workspace.resumeRun(rootDir, runId)` finds the run by the flow directory its
+history was filed under — the run id alone is enough — restores that state, and hands back a `Run`
+that is **already paused run-wide** — the same hold section 8.3 describes, so recovery and an ordinary resume
 travel the same path: the caller sees a run that is open and idle, and one `run.resume()`
 releases it. Nodes are picked up by the state they were checkpointed in:
 

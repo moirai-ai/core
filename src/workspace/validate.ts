@@ -1,0 +1,151 @@
+import {
+  type AgentNode,
+  ApprovalReject,
+  type Flow,
+  type FlowIssue,
+  FlowIssueCode,
+  type FlowNode,
+  NodeType,
+  type RouterNode,
+} from '../flows/model.js';
+import { type AgentDefinition } from '../agents/model.js';
+import { type ToolDefinition } from '../tools/model.js';
+
+/** The registries a flow is checked against — what a {@link Workspace} brings to the check. */
+export interface WorkspaceRegistries {
+  agents: ReadonlyMap<string, AgentDefinition>;
+  tools: ReadonlyMap<string, ToolDefinition>;
+}
+
+/** `onReject` carries either this sentinel or an edge id, so it is typed as a plain string. */
+const STOP_ON_REJECT: string = ApprovalReject.Stop;
+
+/**
+ * What a flow gets wrong about its workspace: an agent nobody registered, a tool its agent cannot
+ * use, a router choice that goes nowhere, a rejection edge that does not leave the node. Structural
+ * problems of the graph itself are {@link FlowGraph.issuesOf}'s to report; `Workspace#validateFlow`
+ * puts the two together.
+ */
+export function registryIssuesOf(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
+  return flow.nodes.flatMap((node) => validateNode(workspace, flow, node, nodeIdsOf(flow)));
+}
+
+function nodeIdsOf(flow: Flow): ReadonlySet<string> {
+  return new Set(flow.nodes.map((node) => node.id));
+}
+
+function validateNode(
+  workspace: WorkspaceRegistries,
+  flow: Flow,
+  node: FlowNode,
+  nodeIds: ReadonlySet<string>,
+): FlowIssue[] {
+  const issues: FlowIssue[] = [];
+
+  if (node.type === NodeType.Agent || node.type === NodeType.Router) {
+    issues.push(...validateAgentUse(workspace, node));
+  }
+
+  if (node.type === NodeType.Router) issues.push(...validateCandidates(flow, node, nodeIds));
+
+  issues.push(...validateRejectEdge(flow, node));
+
+  return issues;
+}
+
+/** The node's agent has to be registered, and each attached tool usable by that agent. */
+function validateAgentUse(
+  workspace: WorkspaceRegistries,
+  node: AgentNode | RouterNode,
+): FlowIssue[] {
+  const agent = workspace.agents.get(node.agent);
+
+  if (agent === undefined) {
+    return [
+      {
+        code: FlowIssueCode.UnknownAgent,
+        message: `Node "${node.id}" references undefined agent "${node.agent}".`,
+        nodeId: node.id,
+      },
+    ];
+  }
+
+  if (node.type !== NodeType.Agent) return [];
+
+  const issues: FlowIssue[] = [];
+
+  for (const toolId of node.tools ?? []) {
+    const tool = workspace.tools.get(toolId);
+
+    if (tool === undefined) {
+      if (agent.builtinTools.includes(toolId)) continue;
+
+      issues.push({
+        code: FlowIssueCode.UnknownTool,
+        message: `Node "${node.id}" attaches tool "${toolId}", which is neither a built-in tool of agent "${agent.id}" nor a registered tool.`,
+        nodeId: node.id,
+      });
+      continue;
+    }
+
+    if (tool.compatibleAgents.includes(agent.id)) continue;
+
+    issues.push({
+      code: FlowIssueCode.IncompatibleTool,
+      message: `Node "${node.id}" attaches tool "${toolId}", which is not compatible with agent "${agent.id}".`,
+      nodeId: node.id,
+    });
+  }
+
+  return issues;
+}
+
+/** A router can only choose a node it has an edge to, so its candidates must be both. */
+function validateCandidates(
+  flow: Flow,
+  node: RouterNode,
+  nodeIds: ReadonlySet<string>,
+): FlowIssue[] {
+  const issues: FlowIssue[] = [];
+  const targets = new Set(
+    flow.edges.filter((edge) => edge.from === node.id).map((edge) => edge.to),
+  );
+
+  for (const candidate of node.candidates) {
+    if (!nodeIds.has(candidate)) {
+      issues.push({
+        code: FlowIssueCode.UnknownCandidate,
+        message: `Router "${node.id}" may choose "${candidate}", which is not in the flow.`,
+        nodeId: node.id,
+      });
+      continue;
+    }
+
+    if (targets.has(candidate)) continue;
+
+    issues.push({
+      code: FlowIssueCode.UnreachableCandidate,
+      message: `Router "${node.id}" may choose "${candidate}" but has no edge to it, so the choice would go nowhere.`,
+      nodeId: node.id,
+    });
+  }
+
+  return issues;
+}
+
+/** A rejection that names an edge has to name one leaving this node, or the run just stops. */
+function validateRejectEdge(flow: Flow, node: FlowNode): FlowIssue[] {
+  const onReject = node.approval?.onReject;
+
+  if (onReject === undefined || onReject === STOP_ON_REJECT) return [];
+
+  if (flow.edges.some((edge) => edge.id === onReject && edge.from === node.id)) return [];
+
+  return [
+    {
+      code: FlowIssueCode.UnknownRejectEdge,
+      message: `Node "${node.id}" rejects onto edge "${onReject}", which does not leave this node.`,
+      nodeId: node.id,
+    },
+  ];
+}

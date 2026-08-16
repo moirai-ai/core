@@ -28,6 +28,30 @@ export enum EdgeKind {
   Conditional = 'conditional',
 }
 
+/** What kind of problem a flow has, so an editor can style and group its findings. */
+export enum FlowIssueCode {
+  NoEntry = 'noEntry',
+  UnknownEntry = 'unknownEntry',
+  DuplicateNodeId = 'duplicateNodeId',
+  DuplicateEdgeId = 'duplicateEdgeId',
+  UnknownEdgeSource = 'unknownEdgeSource',
+  UnknownEdgeTarget = 'unknownEdgeTarget',
+  UnknownAgent = 'unknownAgent',
+  UnknownTool = 'unknownTool',
+  IncompatibleTool = 'incompatibleTool',
+  UnknownCandidate = 'unknownCandidate',
+  UnreachableCandidate = 'unreachableCandidate',
+  UnknownRejectEdge = 'unknownRejectEdge',
+}
+
+/** One problem found in a flow, addressed to the node or edge that carries it. */
+export interface FlowIssue {
+  code: FlowIssueCode;
+  message: string;
+  nodeId?: string;
+  edgeId?: string;
+}
+
 /** The built-in action a rejected approval can take (otherwise an edge id). */
 export enum ApprovalReject {
   Stop = 'stop',
