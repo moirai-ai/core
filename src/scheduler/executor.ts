@@ -443,7 +443,7 @@ export class Scheduler {
 
     yield { type: EventType.RunResumed, nodeId: pause.nodeId, reason };
 
-    if (this.#halted()) {
+    if (this.#isHalted()) {
       this.#deferredStarts.clear();
       return;
     }
@@ -511,7 +511,7 @@ export class Scheduler {
    * already over — canceled before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#isHalted()) return;
 
     if (this.#isPaused(nodeId)) {
       if (this.#deferredStarts.has(nodeId)) return;
@@ -575,7 +575,7 @@ export class Scheduler {
 
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
-    if (this.#halted()) return;
+    if (this.#isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
   }
@@ -632,7 +632,7 @@ export class Scheduler {
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
     if (decision.approved) {
-      if (this.#halted()) return;
+      if (this.#isHalted()) return;
 
       yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
       return;
@@ -648,7 +648,7 @@ export class Scheduler {
       return;
     }
 
-    if (this.#halted()) return;
+    if (this.#isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) =>
       edge.id === rejectEdge.id ? EdgeSignal.Fire : EdgeSignal.Skip,
@@ -711,7 +711,7 @@ export class Scheduler {
 
   /** Start or skip a node once all its forward incoming edges have signaled (the wait-all join). */
   *#maybeBeginForward(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#isHalted()) return;
 
     if (this.#state.getState(nodeId) !== NodeState.Pending) return;
 
@@ -734,7 +734,7 @@ export class Scheduler {
 
   /** Re-run a loop header once all its back-edges have signaled and at least one fires. */
   *#maybeReArm(headerId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#isHalted()) return;
 
     const backEdges = (this.#graph.incoming.get(headerId) ?? []).filter((edge) =>
       this.#graph.backEdgeIds.has(edge.id),
@@ -874,7 +874,7 @@ export class Scheduler {
     };
   }
 
-  #halted(): boolean {
+  #isHalted(): boolean {
     return this.#failed || this.#stopped || this.#context.signal?.aborted === true;
   }
 
