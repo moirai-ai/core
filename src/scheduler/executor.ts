@@ -18,7 +18,6 @@ import {
   type JsonValue,
   type MoiraiEvent,
   NodeState,
-  RunStatus,
   type RunTotals,
 } from '../runs/model.js';
 import { isPlainObject } from '../utils/guards.js';
@@ -34,6 +33,7 @@ import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
 import { type LoopSignal, type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
+import { RunTally } from './tally.js';
 
 /**
  * Executes one flow. Entry nodes start immediately; each node's forward incoming edges form a
@@ -62,8 +62,8 @@ export class Scheduler {
   readonly #graph: FlowGraph;
   readonly #state: RunState;
   readonly #getAdapter: (id: Adapter) => CliAdapter;
-  readonly #now: () => number;
   readonly #validator = new OutputValidator();
+  readonly #tally: RunTally;
 
   // The concurrent race: edge signals, in-flight nodes, and pending decisions/answers.
   readonly #signals = new Map<string, EdgeSignal>();
@@ -81,14 +81,6 @@ export class Scheduler {
   #runPause: PendingPause | undefined;
   #pauseWait: Promise<LoopSignal> | undefined;
 
-  // Running tallies and terminal flags; a resumed run carries the ones it had already run up.
-  readonly #elapsedBefore: number;
-  #startedAt = 0;
-  #totalUsd: number;
-  #succeededCount: number;
-  #failed = false;
-  #stopped = false;
-
   constructor(context: ExecutionContext) {
     const { snapshot } = context;
 
@@ -98,11 +90,12 @@ export class Scheduler {
       ? new RunState(context.flow, { vars: context.vars, input: context.input })
       : RunState.restore(context.flow, snapshot);
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
-    this.#now = context.now ?? (() => Date.now());
+    this.#tally = new RunTally({
+      now: context.now ?? (() => Date.now()),
+      signal: context.signal,
+      spent: snapshot?.totals,
+    });
     this.#pauseStream = context.control?.watchPauses?.()[Symbol.asyncIterator]();
-    this.#elapsedBefore = snapshot?.totals.ms ?? 0;
-    this.#totalUsd = snapshot?.totals.usd ?? 0;
-    this.#succeededCount = snapshot?.totals.nodes ?? 0;
 
     for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
       this.#signals.set(edgeId, signal);
@@ -159,11 +152,7 @@ export class Scheduler {
       flowId: this.#context.flow.id,
       signals: Object.fromEntries(this.#signals),
       pauses: this.#pauseSnapshots(),
-      totals: {
-        usd: this.#totalUsd,
-        ms: this.#elapsed(),
-        nodes: this.#succeededCount,
-      },
+      totals: this.#tally.getTotals(),
       ...this.#state.snapshot(),
     };
   }
@@ -189,17 +178,13 @@ export class Scheduler {
     this.#state.setActiveSession(event.nodeId, event.sessionId);
   }
 
-  #elapsed(): number {
-    return this.#elapsedBefore + (this.#now() - this.#startedAt);
-  }
-
   /**
    * Run the flow to completion, streaming events and returning the run result. Every wait is
    * merged into one race; a wait that resolved just as its node was paused is left in its map,
    * unhandled until the pause lifts, so nothing acts on a held node.
    */
   async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
-    this.#startedAt = this.#now();
+    this.#tally.start();
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
@@ -296,15 +281,11 @@ export class Scheduler {
       }
     } catch (error) {
       yield { type: EventType.Error, message: Scheduler.#describeError(error) };
-      this.#failed = true;
+      this.#tally.fail();
     }
 
-    const status = this.#resolveStatus();
-    const totals: RunTotals = {
-      usd: this.#totalUsd,
-      ms: this.#elapsed(),
-      nodes: this.#succeededCount,
-    };
+    const status = this.#tally.getStatus();
+    const totals: RunTotals = this.#tally.getTotals();
 
     yield { type: EventType.RunFinished, status, totals };
 
@@ -378,7 +359,7 @@ export class Scheduler {
 
     yield { type: EventType.RunResumed, nodeId: pause.nodeId, reason };
 
-    if (this.#isHalted()) {
+    if (this.#tally.isHalted()) {
       this.#deferredStarts.clear();
       return;
     }
@@ -446,7 +427,7 @@ export class Scheduler {
    * already over — canceled before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#isHalted()) return;
+    if (this.#tally.isHalted()) return;
 
     if (this.#isPaused(nodeId)) {
       if (this.#deferredStarts.has(nodeId)) return;
@@ -490,12 +471,12 @@ export class Scheduler {
       }
 
       yield this.#state.enter(nodeId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
     this.#state.setOutput(nodeId, outcome.output);
-    this.#totalUsd += outcome.usd;
+    this.#tally.addCost(outcome.usd);
 
     const node = this.#graph.nodes.get(nodeId);
 
@@ -506,11 +487,11 @@ export class Scheduler {
       return;
     }
 
-    this.#succeededCount++;
+    this.#tally.countSucceeded();
 
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
-    if (this.#isHalted()) return;
+    if (this.#tally.isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
   }
@@ -530,7 +511,7 @@ export class Scheduler {
         message: `Node "${nodeId}" requires approval but no run control was provided.`,
       };
       yield this.#state.enter(nodeId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
@@ -562,12 +543,12 @@ export class Scheduler {
 
     if (!outcome || !node) return;
 
-    this.#succeededCount++;
+    this.#tally.countSucceeded();
 
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
     if (decision.approved) {
-      if (this.#isHalted()) return;
+      if (this.#tally.isHalted()) return;
 
       yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
       return;
@@ -579,11 +560,11 @@ export class Scheduler {
     );
 
     if (!rejectEdge) {
-      this.#stopped = true;
+      this.#tally.stop();
       return;
     }
 
-    if (this.#isHalted()) return;
+    if (this.#tally.isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) =>
       edge.id === rejectEdge.id ? EdgeSignal.Fire : EdgeSignal.Skip,
@@ -649,7 +630,7 @@ export class Scheduler {
 
   /** Start or skip a node once all its forward incoming edges have signaled (the wait-all join). */
   *#maybeBeginForward(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#isHalted()) return;
+    if (this.#tally.isHalted()) return;
 
     if (this.#state.getState(nodeId) !== NodeState.Pending) return;
 
@@ -672,7 +653,7 @@ export class Scheduler {
 
   /** Re-run a loop header once all its back-edges have signaled and at least one fires. */
   *#maybeReArm(headerId: string): Generator<MoiraiEvent> {
-    if (this.#isHalted()) return;
+    if (this.#tally.isHalted()) return;
 
     const backEdges = (this.#graph.incomingEdges.get(headerId) ?? []).filter((edge) =>
       this.#graph.backEdgeIds.has(edge.id),
@@ -695,7 +676,7 @@ export class Scheduler {
         message: `Loop guard: node "${headerId}" exceeded ${maxIterations} iterations.`,
       };
       yield this.#state.enter(headerId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
@@ -810,20 +791,6 @@ export class Scheduler {
       addDirs: this.#context.addDirs,
       clarify: this.#context.clarifyLaunch,
     };
-  }
-
-  #isHalted(): boolean {
-    return this.#failed || this.#stopped || this.#context.signal?.aborted === true;
-  }
-
-  #resolveStatus(): RunStatus {
-    if (this.#context.signal?.aborted === true) return RunStatus.Canceled;
-
-    if (this.#failed) return RunStatus.Failed;
-
-    if (this.#stopped) return RunStatus.Canceled;
-
-    return RunStatus.Succeeded;
   }
 
   /** Pull the next question from the bridge, tagged for the race (`null` once the stream ends). */
