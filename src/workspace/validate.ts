@@ -9,10 +9,16 @@ import {
   type RouterNode,
 } from '../flows/model.js';
 import { type AgentDefinition } from '../agents/model.js';
+import { agentIdOf } from '../agents/resolve.js';
+import { type MoiraiConfig } from '../config/model.js';
 import { type ToolDefinition } from '../tools/model.js';
 
-/** The registries a flow is checked against — what a {@link Workspace} brings to the check. */
+/**
+ * What a flow is checked against: the registries its nodes resolve through, and the settings they
+ * fall back on — what a {@link Workspace} brings to the check.
+ */
 export interface WorkspaceRegistries {
+  config: MoiraiConfig;
   agents: ReadonlyMap<string, AgentDefinition>;
   tools: ReadonlyMap<string, ToolDefinition>;
 }
@@ -58,13 +64,14 @@ function validateAgentUse(
   workspace: WorkspaceRegistries,
   node: AgentNode | RouterNode,
 ): FlowIssue[] {
-  const agent = workspace.agents.get(node.agent);
+  const agentId = agentIdOf(node, workspace.config);
+  const agent = workspace.agents.get(agentId);
 
   if (agent === undefined) {
     return [
       {
         code: FlowIssueCode.UnknownAgent,
-        message: `Node "${node.id}" references undefined agent "${node.agent}".`,
+        message: `Node "${node.id}" references undefined agent "${agentId}".`,
         nodeId: node.id,
       },
     ];

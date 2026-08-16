@@ -1,4 +1,5 @@
 import { type AgentDefinition } from '../agents/model.js';
+import { agentIdOf } from '../agents/resolve.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
 import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
@@ -56,10 +57,11 @@ export function buildInvocationRequest(
   node: AgentNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agent = context.agents.get(node.agent);
+  const agentId = agentIdOf(node, context.config);
+  const agent = context.agents.get(agentId);
 
   if (agent === undefined) {
-    throw new InvocationError(`Node "${node.id}" references undefined agent "${node.agent}".`);
+    throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
   const attached = resolveAttachedTools(node.tools ?? [], agent, context.tools);
@@ -79,8 +81,8 @@ export function buildInvocationRequest(
   const request: InvocationRequest = {
     prompt: renderTemplate(node.prompt, context.template),
     permissionMode: context.config.claude.permissionMode,
-    model: node.model ?? agent.defaults.model,
-    effort: node.effort ?? agent.defaults.effort,
+    model: node.model ?? agent.defaults.model ?? context.config.defaults.model,
+    effort: node.effort ?? agent.defaults.effort ?? context.config.defaults.effort,
     outputSchema: node.outputSchema,
   };
 
@@ -115,17 +117,18 @@ export function buildRouterInvocationRequest(
   node: RouterNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agent = context.agents.get(node.agent);
+  const agentId = agentIdOf(node, context.config);
+  const agent = context.agents.get(agentId);
 
   if (agent === undefined) {
-    throw new InvocationError(`Node "${node.id}" references undefined agent "${node.agent}".`);
+    throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
   const request: InvocationRequest = {
     prompt: renderTemplate(node.prompt, context.template),
     permissionMode: context.config.claude.permissionMode,
-    model: agent.defaults.model,
-    effort: agent.defaults.effort,
+    model: agent.defaults.model ?? context.config.defaults.model,
+    effort: agent.defaults.effort ?? context.config.defaults.effort,
     outputSchema: node.outputSchema,
     session: toSessionRequest(context),
   };

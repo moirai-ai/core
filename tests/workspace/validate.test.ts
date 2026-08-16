@@ -4,6 +4,7 @@ import {
   type AgentDefinition,
   DEFAULT_AGENT_ID,
 } from '../../src/agents/model.js';
+import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, FlowIssueCode } from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
 import { registryIssuesOf, type WorkspaceRegistries } from '../../src/workspace/validate.js';
@@ -24,6 +25,7 @@ const sqlTool: ToolDefinition = {
 
 function workspace(): WorkspaceRegistries {
   return {
+    config: CONFIG_SCHEMA.parse({ version: 1 }),
     agents: new Map([[agent.id, agent]]),
     tools: new Map([[sqlTool.id, sqlTool]]),
   };
@@ -77,6 +79,24 @@ describe('registryIssuesOf', () => {
 
     expect(codes(issues)).toEqual([FlowIssueCode.UnknownAgent, FlowIssueCode.UnknownAgent]);
     expect(issues.map((issue) => issue.nodeId)).toEqual(['a', 'b']);
+  });
+
+  it('falls back to the workspace default agent for a node that names none', () => {
+    const flowWithoutAgent = FLOW_SCHEMA.parse({
+      version: 1,
+      id: 'f',
+      name: 'F',
+      entry: ['a'],
+      nodes: [{ id: 'a', name: 'a', type: 'agent', prompt: 'go', outputSchema: {} }],
+      edges: [],
+    });
+
+    expect(registryIssuesOf(workspace(), flowWithoutAgent)).toEqual([]);
+    expect(
+      registryIssuesOf({ ...workspace(), agents: new Map() }, flowWithoutAgent).map(
+        (issue) => issue.message,
+      ),
+    ).toEqual([`Node "a" references undefined agent "${DEFAULT_AGENT_ID}".`]);
   });
 
   it('reports a tool the agent cannot use', () => {

@@ -102,7 +102,7 @@ agents:
   - id: claude # referenced by agent nodes
     adapter: claude-cli # the only adapter for now; routes to `claude`
     binPath: null # per-agent override of the resolved binary
-    defaults:
+    defaults: # optional; each field falls back to config.yaml `defaults`
       model: sonnet
       effort: medium
     builtinTools: [Read, Write, Edit, Bash, Glob, Grep, WebSearch, WebFetch]
@@ -170,7 +170,7 @@ guards: # optional per-node limits
 
 ```yaml
 type: agent
-agent: claude # agent registry id -> adapter -> CLI
+agent: claude # agent registry id; optional — falls back to defaults.agent
 model: opus # overrides agent default
 effort: high # low | medium | high | xhigh | max
 thinking: true # injects an extended-thinking trigger

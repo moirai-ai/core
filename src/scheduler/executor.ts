@@ -1,4 +1,5 @@
 import { type Adapter, type AgentDefinition } from '../agents/model.js';
+import { agentIdOf } from '../agents/resolve.js';
 import { type MoiraiConfig, type VarValue } from '../config/model.js';
 import {
   type AgentNode,
@@ -801,12 +802,13 @@ export class Scheduler {
     node: AgentNode | RouterNode,
     request: InvocationRequest,
   ): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const agent = this.#context.agents.get(node.agent);
+    const agentId = agentIdOf(node, this.#context.config);
+    const agent = this.#context.agents.get(agentId);
 
     if (agent === undefined) {
       return {
         ok: false,
-        message: `Node "${node.id}" references undefined agent "${node.agent}".`,
+        message: `Node "${node.id}" references undefined agent "${agentId}".`,
       };
     }
 
