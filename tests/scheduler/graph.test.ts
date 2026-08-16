@@ -1,4 +1,10 @@
-import { EdgeKind, FLOW_SCHEMA, type Flow, NodeType } from '../../src/flows/model.js';
+import {
+  EdgeKind,
+  FLOW_SCHEMA,
+  type Flow,
+  FlowIssueCode,
+  NodeType,
+} from '../../src/flows/model.js';
 import { GraphError } from '../../src/scheduler/graph-error.js';
 import { FlowGraph } from '../../src/scheduler/graph.js';
 
@@ -137,5 +143,46 @@ describe('loopBody', () => {
     );
 
     expect(() => graph.loopBody('a-b')).toThrow(GraphError);
+  });
+});
+
+describe('FlowGraph.issuesOf', () => {
+  it('finds nothing wrong with a graph that holds together', () => {
+    expect(
+      FlowGraph.issuesOf(
+        flow({ entry: ['a'], nodes: [node('a'), node('b')], edges: [edge('a', 'b')] }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('reports every structural problem at once, where the constructor throws on the first', () => {
+    const broken = flow({
+      entry: [],
+      nodes: [node('a'), node('a')],
+      edges: [
+        { id: 'e', from: 'a', to: 'ghost', kind: EdgeKind.Always },
+        { id: 'e', from: 'nowhere', to: 'a', kind: EdgeKind.Always },
+      ],
+    });
+
+    expect(FlowGraph.issuesOf(broken).map((issue) => issue.code)).toEqual([
+      FlowIssueCode.DuplicateNodeId,
+      FlowIssueCode.NoEntry,
+      FlowIssueCode.UnknownEdgeTarget,
+      FlowIssueCode.DuplicateEdgeId,
+      FlowIssueCode.UnknownEdgeSource,
+    ]);
+    expect(() => new FlowGraph(broken)).toThrow(GraphError);
+  });
+
+  it('addresses each problem to the node or edge that carries it', () => {
+    const issues = FlowGraph.issuesOf(
+      flow({ entry: ['ghost'], nodes: [node('a')], edges: [edge('a', 'nowhere')] }),
+    );
+
+    expect(issues.map((issue) => [issue.nodeId, issue.edgeId])).toEqual([
+      ['ghost', undefined],
+      [undefined, 'a-nowhere'],
+    ]);
   });
 });

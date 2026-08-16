@@ -4,13 +4,9 @@ import {
   type AgentDefinition,
   DEFAULT_AGENT_ID,
 } from '../../src/agents/model.js';
-import { EdgeKind, FLOW_SCHEMA, type Flow } from '../../src/flows/model.js';
+import { EdgeKind, FLOW_SCHEMA, type Flow, FlowIssueCode } from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
-import {
-  FlowIssueCode,
-  validateFlow,
-  type WorkspaceRegistries,
-} from '../../src/workspace/validate.js';
+import { registryIssuesOf, type WorkspaceRegistries } from '../../src/workspace/validate.js';
 
 const agent: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: DEFAULT_AGENT_ID,
@@ -60,9 +56,9 @@ function codes(issues: { code: FlowIssueCode }[]): FlowIssueCode[] {
   return issues.map((issue) => issue.code);
 }
 
-describe('validateFlow', () => {
+describe('registryIssuesOf', () => {
   it('passes a flow whose every reference resolves', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({
         nodes: [agentNode('a', { tools: ['Read'] }), agentNode('b')],
@@ -73,37 +69,8 @@ describe('validateFlow', () => {
     expect(issues).toEqual([]);
   });
 
-  it('reports a flow with no entry and an entry that is not a node', () => {
-    expect(codes(validateFlow(workspace(), flow({ entry: [], nodes: [agentNode('a')] })))).toEqual([
-      FlowIssueCode.NoEntry,
-    ]);
-    expect(
-      codes(validateFlow(workspace(), flow({ entry: ['ghost'], nodes: [agentNode('a')] }))),
-    ).toEqual([FlowIssueCode.UnknownEntry]);
-  });
-
-  it('reports duplicate ids and dangling edges', () => {
-    const issues = validateFlow(
-      workspace(),
-      flow({
-        nodes: [agentNode('a'), agentNode('a')],
-        edges: [
-          { id: 'e', from: 'a', to: 'ghost', kind: EdgeKind.Always },
-          { id: 'e', from: 'nowhere', to: 'a', kind: EdgeKind.Always },
-        ],
-      }),
-    );
-
-    expect(codes(issues)).toEqual([
-      FlowIssueCode.DuplicateNodeId,
-      FlowIssueCode.UnknownEdgeTarget,
-      FlowIssueCode.DuplicateEdgeId,
-      FlowIssueCode.UnknownEdgeSource,
-    ]);
-  });
-
   it('reports every problem at once rather than the first', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({ nodes: [agentNode('a', { agent: 'ghost' }), agentNode('b', { agent: 'phantom' })] }),
     );
@@ -113,7 +80,7 @@ describe('validateFlow', () => {
   });
 
   it('reports a tool the agent cannot use', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({ nodes: [agentNode('a', { tools: ['execute_sql', 'Bash'] })] }),
     );
@@ -122,7 +89,7 @@ describe('validateFlow', () => {
   });
 
   it('reports router candidates that are absent or unreachable', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({
         entry: ['r'],
@@ -148,7 +115,7 @@ describe('validateFlow', () => {
   });
 
   it('reports a rejection edge that does not leave the node', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({
         nodes: [agentNode('a', { approval: { required: true, onReject: 'b-a' } }), agentNode('b')],
@@ -160,7 +127,7 @@ describe('validateFlow', () => {
   });
 
   it('accepts the default rejection that just stops the run', () => {
-    const issues = validateFlow(
+    const issues = registryIssuesOf(
       workspace(),
       flow({ nodes: [agentNode('a', { approval: { required: true } })] }),
     );

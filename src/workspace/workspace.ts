@@ -19,9 +19,10 @@ import {
 } from '../config/env.js';
 import { ConfigError } from '../config/errors.js';
 import { CONFIG_SCHEMA, type MoiraiConfig } from '../config/model.js';
-import { type Flow } from '../flows/model.js';
+import { type Flow, type FlowIssue } from '../flows/model.js';
 import { parseFlow } from '../flows/parse.js';
 import { TOOLS_FILE_SCHEMA, type ToolDefinition } from '../tools/model.js';
+import { FlowGraph } from '../scheduler/graph.js';
 import { validate } from '../utils/validation.js';
 import { isMissingFile, isPlainObject, readText, readYaml } from './files.js';
 import {
@@ -35,7 +36,7 @@ import {
   type UserDirOptions,
   userMoiraiDir,
 } from './layout.js';
-import { type FlowIssue, validateFlow } from './validate.js';
+import { registryIssuesOf } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
 const DOTENV_FILE = '.env';
@@ -150,9 +151,12 @@ export class Workspace {
     return summaries.toSorted((left, right) => left.name.localeCompare(right.name));
   }
 
-  /** Check a flow against this workspace's registries, reporting every problem rather than one. */
+  /**
+   * Everything wrong with a flow, reported rather than thrown: the graph's own problems first, then
+   * what only this workspace's registries can answer.
+   */
   validateFlow(flow: Flow): FlowIssue[] {
-    return validateFlow(this, flow);
+    return [...FlowGraph.issuesOf(flow), ...registryIssuesOf(this, flow)];
   }
 
   /** Merge every layer's `config.yaml` before validating, so an absent key defers to the one below. */

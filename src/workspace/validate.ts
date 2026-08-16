@@ -2,6 +2,8 @@ import {
   type AgentNode,
   ApprovalReject,
   type Flow,
+  type FlowIssue,
+  FlowIssueCode,
   type FlowNode,
   NodeType,
   type RouterNode,
@@ -18,101 +20,18 @@ export interface WorkspaceRegistries {
 /** `onReject` carries either this sentinel or an edge id, so it is typed as a plain string. */
 const STOP_ON_REJECT: string = ApprovalReject.Stop;
 
-/** What kind of problem a flow has, so an editor can style and group its findings. */
-export enum FlowIssueCode {
-  NoEntry = 'noEntry',
-  UnknownEntry = 'unknownEntry',
-  DuplicateNodeId = 'duplicateNodeId',
-  DuplicateEdgeId = 'duplicateEdgeId',
-  UnknownEdgeSource = 'unknownEdgeSource',
-  UnknownEdgeTarget = 'unknownEdgeTarget',
-  UnknownAgent = 'unknownAgent',
-  UnknownTool = 'unknownTool',
-  IncompatibleTool = 'incompatibleTool',
-  UnknownCandidate = 'unknownCandidate',
-  UnreachableCandidate = 'unreachableCandidate',
-  UnknownRejectEdge = 'unknownRejectEdge',
-}
-
-/** One problem found in a flow, addressed to the node or edge that carries it. */
-export interface FlowIssue {
-  code: FlowIssueCode;
-  message: string;
-  nodeId?: string;
-  edgeId?: string;
-}
-
 /**
- * Check a flow against the workspace it belongs to, reporting instead of throwing: an editor wants
- * every problem of a half-written graph at once, where a run wants to refuse the first one. The
- * graph checks mirror what {@link FlowGraph} enforces at run time; the rest — agents, tools, router
- * candidates, rejection edges — can only be answered with the workspace's registries in hand.
+ * What a flow gets wrong about its workspace: an agent nobody registered, a tool its agent cannot
+ * use, a router choice that goes nowhere, a rejection edge that does not leave the node. Structural
+ * problems of the graph itself are {@link FlowGraph.issuesOf}'s to report; `Workspace#validateFlow`
+ * puts the two together.
  */
-export function validateFlow(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
-  const issues: FlowIssue[] = [];
-  const nodeIds = new Set<string>();
-  const edgeIds = new Set<string>();
+export function registryIssuesOf(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
+  return flow.nodes.flatMap((node) => validateNode(workspace, flow, node, nodeIdsOf(flow)));
+}
 
-  for (const node of flow.nodes) {
-    if (nodeIds.has(node.id)) {
-      issues.push({
-        code: FlowIssueCode.DuplicateNodeId,
-        message: `Duplicate node id "${node.id}".`,
-        nodeId: node.id,
-      });
-      continue;
-    }
-
-    nodeIds.add(node.id);
-  }
-
-  if (flow.entry.length === 0) {
-    issues.push({ code: FlowIssueCode.NoEntry, message: 'Flow has no entry nodes.' });
-  }
-
-  for (const entryId of flow.entry) {
-    if (nodeIds.has(entryId)) continue;
-
-    issues.push({
-      code: FlowIssueCode.UnknownEntry,
-      message: `Entry node "${entryId}" is not in the flow.`,
-      nodeId: entryId,
-    });
-  }
-
-  for (const edge of flow.edges) {
-    if (edgeIds.has(edge.id)) {
-      issues.push({
-        code: FlowIssueCode.DuplicateEdgeId,
-        message: `Duplicate edge id "${edge.id}".`,
-        edgeId: edge.id,
-      });
-    }
-
-    edgeIds.add(edge.id);
-
-    if (!nodeIds.has(edge.from)) {
-      issues.push({
-        code: FlowIssueCode.UnknownEdgeSource,
-        message: `Edge "${edge.id}" starts from unknown node "${edge.from}".`,
-        edgeId: edge.id,
-      });
-    }
-
-    if (!nodeIds.has(edge.to)) {
-      issues.push({
-        code: FlowIssueCode.UnknownEdgeTarget,
-        message: `Edge "${edge.id}" points to unknown node "${edge.to}".`,
-        edgeId: edge.id,
-      });
-    }
-  }
-
-  for (const node of flow.nodes) {
-    issues.push(...validateNode(workspace, flow, node, nodeIds));
-  }
-
-  return issues;
+function nodeIdsOf(flow: Flow): ReadonlySet<string> {
+  return new Set(flow.nodes.map((node) => node.id));
 }
 
 function validateNode(
