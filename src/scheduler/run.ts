@@ -177,17 +177,9 @@ export class Run implements RunControl {
   cancel(): void {
     this.#controller.abort();
 
-    for (const [, resolve] of this.#pendingApprovals) {
-      resolve({ approved: false, reason: 'run canceled' });
-    }
-
-    for (const [, resolve] of this.#pendingAnswers) resolve(null);
-
-    for (const [, lift] of this.#pauseResumes) lift('run canceled');
-
-    this.#pendingApprovals.clear();
-    this.#pendingAnswers.clear();
-    this.#pauseResumes.clear();
+    Run.#drain(this.#pendingApprovals, { approved: false, reason: 'run canceled' });
+    Run.#drain(this.#pendingAnswers, null);
+    Run.#drain(this.#pauseResumes, 'run canceled');
   }
 
   /** {@link RunControl}: the executor awaits a decision that `approve`/`reject`/`cancel` resolve. */
@@ -292,5 +284,16 @@ export class Run implements RunControl {
   /** Resolve the bundled `moirai-ask` MCP bridge binary, relative to this compiled module. */
   static #askBinPath(): string {
     return fileURLToPath(new URL('../bin/moirai-ask.js', import.meta.url));
+  }
+
+  /**
+   * Settle every waiter of a map with the same value, dropping each as it is settled, so a map
+   * never keeps a resolver that has already been called.
+   */
+  static #drain<Key, Value>(waiters: Map<Key, (value: Value) => void>, value: Value): void {
+    for (const [key, settle] of waiters) {
+      waiters.delete(key);
+      settle(value);
+    }
   }
 }
