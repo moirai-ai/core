@@ -326,6 +326,7 @@ export class Scheduler {
 
           case SignalKind.Answer: {
             this.#answers.delete(signal.nodeId);
+            this.#state.setAnswer(signal.nodeId, signal.value);
             signal.pending.respond(signal.value);
             yield this.#state.enter(signal.nodeId, NodeState.Running);
             continue;

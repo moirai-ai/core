@@ -29,6 +29,7 @@ import {
 } from '../../src/runs/model.js';
 import {
   type ApprovalDecision,
+  type ClarifyBridge,
   type PendingPause,
   type RunControl,
 } from '../../src/scheduler/control.js';
@@ -415,6 +416,56 @@ describe('Scheduler.execute', () => {
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(runningCount(events, 'work')).toBe(3);
     expect(result.outputs.work).toEqual({ n: 3 });
+  });
+
+  it('records an answer where later prompts and conditions can read it', async () => {
+    const requests: InvocationRequest[] = [];
+    let deliver: (value: JsonValue) => void = () => undefined;
+    const answered = new Promise<JsonValue>((resolve) => {
+      deliver = resolve;
+    });
+    const bridge: ClarifyBridge = {
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *questions() {
+        yield {
+          question: { nodeId: 'a', prompt: 'Which one?', allowFreeform: true },
+          respond: (value: JsonValue) => deliver(value),
+        };
+      },
+    };
+    const adapter: CliAdapter = {
+      ...fakeAdapter(() => ({})),
+      async *run(
+        nodeId: string,
+        request: InvocationRequest,
+      ): AsyncGenerator<MoiraiEvent, RunSummary> {
+        requests.push(request);
+
+        if (nodeId === 'a') await answered;
+
+        return { isError: false, usd: 0, output: {} };
+      },
+    };
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a'), agentNode('b', { prompt: 'chosen {{ answers.a }}' })],
+        edges: [conditionalEdge('a', 'b', "answers.a === 'B'")],
+      }),
+      adapter,
+      {
+        clarify: bridge,
+        control: {
+          requestApproval: () => Promise.resolve({ approved: true }),
+          requestAnswer: () => Promise.resolve('B'),
+        },
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events).b).toBe(NodeState.Succeeded);
+    expect(requests.map((request) => request.prompt)).toEqual(['p', 'chosen B']);
   });
 
   it('starts every loop iteration on a session of its own', async () => {
