@@ -20,6 +20,7 @@ import {
   NodeState,
   type RunTotals,
 } from '../runs/model.js';
+import { describeError } from '../utils/describe-error.js';
 import { isPlainObject } from '../utils/guards.js';
 import {
   buildInvocationRequest,
@@ -236,7 +237,7 @@ export class Scheduler {
         }
       }
     } catch (error) {
-      yield { type: EventType.Error, message: Scheduler.#describeError(error) };
+      yield { type: EventType.Error, message: describeError(error) };
       this.#tally.fail();
     }
 
@@ -297,7 +298,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Resume,
           pause,
-          reason: Scheduler.#describeError(error),
+          reason: describeError(error),
         }),
       ),
     );
@@ -413,7 +414,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Node,
           nodeId,
-          step: { done: true, value: { ok: false, message: Scheduler.#describeError(error) } },
+          step: { done: true, value: { ok: false, message: describeError(error) } },
         }),
       ),
     );
@@ -484,7 +485,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Approval,
           nodeId,
-          decision: { approved: false, reason: Scheduler.#describeError(error) },
+          decision: { approved: false, reason: describeError(error) },
         }),
       ),
     );
@@ -785,9 +786,5 @@ export class Scheduler {
     }
 
     return targets;
-  }
-
-  static #describeError(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
   }
 }
