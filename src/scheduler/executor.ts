@@ -8,7 +8,7 @@ import {
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
-import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
+import { type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
 import { ConditionEvaluator } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
@@ -32,6 +32,7 @@ import { type ExecutionContext, type RunResult } from './context.js';
 import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
+import { PauseBook } from './pause-book.js';
 import { RunRecorder } from './recorder.js';
 import { type LoopSignal, type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
@@ -66,13 +67,8 @@ export class Scheduler {
   readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
 
-  // The pauses in force, the resumes that lift them, and the node starts they hold back.
-  readonly #nodePauses = new Map<string, PendingPause>();
-  readonly #resumeWaits = new Map<PendingPause, Promise<LoopSignal>>();
-  readonly #deferredStarts = new Set<string>();
-  readonly #pauseStream: AsyncIterator<PendingPause> | undefined;
-  #runPause: PendingPause | undefined;
-  #pauseWait: Promise<LoopSignal> | undefined;
+  /** The pauses in force, and the node starts they hold back. */
+  readonly #pauses: PauseBook;
 
   constructor(context: ExecutionContext) {
     const { snapshot } = context;
@@ -88,13 +84,13 @@ export class Scheduler {
       signal: context.signal,
       spent: snapshot?.totals,
     });
-    this.#pauseStream = context.control?.watchPauses?.()[Symbol.asyncIterator]();
+    this.#pauses = new PauseBook(context.control?.watchPauses?.());
 
     for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
       this.#signals.set(edgeId, signal);
     }
 
-    this.#watchPauses();
+    this.#pauses.watch();
   }
 
   /**
@@ -118,21 +114,10 @@ export class Scheduler {
       runId: this.#context.runId,
       flowId: this.#context.flow.id,
       signals: Object.fromEntries(this.#signals),
-      pauses: this.#pauseSnapshots(),
+      pauses: this.#pauses.takeSnapshots(),
       totals: this.#tally.getTotals(),
       ...this.#state.snapshot(),
     };
-  }
-
-  /** The pauses in force, the run-wide one first, as a checkpoint records them. */
-  #pauseSnapshots(): PauseSnapshot[] {
-    const pauses: PauseSnapshot[] = [];
-
-    if (this.#runPause) pauses.push({ reason: this.#runPause.reason });
-
-    for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
-
-    return pauses;
   }
 
   /**
@@ -156,28 +141,26 @@ export class Scheduler {
       }
 
       while (this.#hasPendingWork()) {
-        const waits = [...this.#resumeWaits.values()];
-
-        if (this.#pauseWait) waits.push(this.#pauseWait);
+        const waits = this.#pauses.collectWaits();
 
         if (questionNext) waits.push(questionNext);
 
         for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nodeSignals]) {
-          if (!this.#isPaused(nodeId)) waits.push(wait);
+          if (!this.#pauses.isPaused(nodeId)) waits.push(wait);
         }
 
         const signal = await Promise.race(waits);
 
-        if ('nodeId' in signal && this.#isPaused(signal.nodeId)) continue;
+        if ('nodeId' in signal && this.#pauses.isPaused(signal.nodeId)) continue;
 
         switch (signal.kind) {
           case SignalKind.Pause: {
             if (!signal.pending) {
-              this.#pauseWait = undefined;
+              this.#pauses.stopWatching();
               continue;
             }
 
-            this.#watchPauses();
+            this.#pauses.watch();
 
             yield {
               type: EventType.RunPaused,
@@ -255,69 +238,18 @@ export class Scheduler {
       this.#nodeSignals.size > 0 ||
       this.#approvals.size > 0 ||
       this.#answers.size > 0 ||
-      this.#deferredStarts.size > 0 ||
-      this.#resumeWaits.size > 0
-    );
-  }
-
-  /** Whether a node is held, either by a pause of its own or by one over the whole run. */
-  #isPaused(nodeId: string): boolean {
-    return !!this.#runPause || this.#nodePauses.has(nodeId);
-  }
-
-  /** Pull the next pause off the control channel, holding it as soon as it is raised. */
-  #watchPauses(): void {
-    const stream = this.#pauseStream;
-
-    if (!stream) return;
-
-    this.#pauseWait = stream.next().then(
-      (result): LoopSignal => {
-        const pending = result.done === true ? null : result.value;
-
-        if (pending) this.#hold(pending);
-
-        return { kind: SignalKind.Pause, pending };
-      },
-      (): LoopSignal => ({ kind: SignalKind.Pause, pending: null }),
-    );
-  }
-
-  /** Record a raised pause and wait for the resume that lifts it, tagged for the race. */
-  #hold(pause: PendingPause): void {
-    if (!pause.nodeId) {
-      this.#runPause = pause;
-    } else {
-      this.#nodePauses.set(pause.nodeId, pause);
-    }
-
-    this.#resumeWaits.set(
-      pause,
-      pause.resumed.then(
-        (reason): LoopSignal => ({ kind: SignalKind.Resume, pause, reason }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Resume,
-          pause,
-          reason: describeError(error),
-        }),
-      ),
+      this.#pauses.hasPending()
     );
   }
 
   /** Lift a pause: drop it, announce the resume, and release the starts it no longer holds back. */
   *#lift(pause: PendingPause, reason: string): Generator<MoiraiEvent> {
-    this.#resumeWaits.delete(pause);
-
-    if (!pause.nodeId) {
-      this.#runPause = undefined;
-    } else if (this.#nodePauses.get(pause.nodeId) === pause) {
-      this.#nodePauses.delete(pause.nodeId);
-    }
+    this.#pauses.release(pause);
 
     yield { type: EventType.RunResumed, nodeId: pause.nodeId, reason };
 
     if (this.#tally.isHalted()) {
-      this.#deferredStarts.clear();
+      this.#pauses.clearDeferredStarts();
       return;
     }
 
@@ -326,13 +258,7 @@ export class Scheduler {
 
   /** Begin the nodes no pause holds back any more, in the order they became ready. */
   *#releaseDeferredStarts(): Generator<MoiraiEvent> {
-    for (const nodeId of this.#deferredStarts) {
-      if (this.#isPaused(nodeId)) continue;
-
-      this.#deferredStarts.delete(nodeId);
-
-      yield* this.#begin(nodeId);
-    }
+    for (const nodeId of this.#pauses.takeReleasableStarts()) yield* this.#begin(nodeId);
   }
 
   /**
@@ -386,12 +312,9 @@ export class Scheduler {
   *#begin(nodeId: string): Generator<MoiraiEvent> {
     if (this.#tally.isHalted()) return;
 
-    if (this.#isPaused(nodeId)) {
-      if (this.#deferredStarts.has(nodeId)) return;
+    if (this.#pauses.isPaused(nodeId)) {
+      if (this.#pauses.deferStart(nodeId)) yield this.#state.enter(nodeId, NodeState.Ready);
 
-      this.#deferredStarts.add(nodeId);
-
-      yield this.#state.enter(nodeId, NodeState.Ready);
       return;
     }
 
