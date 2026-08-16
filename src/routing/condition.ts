@@ -164,6 +164,8 @@ function applyBinary(operator: BinaryOperator, left: unknown, right: unknown): u
     case BinaryOperator.And:
     case BinaryOperator.Or:
       throw new ConditionError(`Logical operator "${operator}" is handled before applyBinary.`);
+    default:
+      throw new ConditionError(`Unknown binary operator: ${operator}.`);
   }
 }
 
