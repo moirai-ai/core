@@ -9,6 +9,7 @@ import {
   type PendingQuestion,
 } from '../scheduler/control.js';
 import { type JsonValue } from '../runs/model.js';
+import { noop } from '../utils/noop.js';
 
 /** One `ask_user` line from the `moirai-ask` bridge; tolerant of unknown fields. */
 const ASK_MESSAGE_SCHEMA = z.object({
@@ -51,7 +52,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
     this.#wake();
 
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
-    await unlink(this.socketPath).catch(() => undefined);
+    await unlink(this.socketPath).catch(noop);
   }
 
   async *watchQuestions(): AsyncGenerator<PendingQuestion> {
