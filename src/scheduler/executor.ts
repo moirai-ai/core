@@ -502,9 +502,12 @@ export class Scheduler {
 
   /**
    * Start a node in the iteration it already stands in, announcing `Running` — or, when a pause
-   * holds it, keep the start back until that pause lifts.
+   * holds it, keep the start back until that pause lifts. A run that is already over — canceled
+   * before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
+    if (this.#halted()) return;
+
     if (this.#isPaused(nodeId)) {
       this.#deferredStarts.add(nodeId);
       return;

@@ -920,6 +920,22 @@ describe('Scheduler.execute', () => {
     expect(events.some((event) => event.type === EventType.NodeStateChanged)).toBe(false);
   });
 
+  it('starts nothing when the run was canceled before it began', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const controller = new AbortController();
+
+    controller.abort();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { signal: controller.signal },
+    );
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(events.filter((event) => event.type === EventType.NodeStateChanged)).toEqual([]);
+  });
+
   it('picks a checkpointed run up without re-running what finished', async () => {
     const adapter = fakeAdapter((id) => ({ output: { node: id }, usd: 1 }));
 
