@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -21,8 +22,14 @@ import { ConfigError } from '../config/errors.js';
 import { CONFIG_SCHEMA, type MoiraiConfig } from '../config/model.js';
 import { type Flow, type FlowIssue } from '../flows/model.js';
 import { parseFlow } from '../flows/parse.js';
+import { FileRunStore } from '../history/file-store.js';
+import { type RunSnapshot } from '../history/model.js';
+import { type RunStore } from '../history/store.js';
+import { type JsonValue } from '../runs/model.js';
 import { TOOLS_FILE_SCHEMA, type ToolDefinition } from '../tools/model.js';
+import { type ExecutionContext } from '../scheduler/executor.js';
 import { FlowGraph } from '../scheduler/graph.js';
+import { Run } from '../scheduler/run.js';
 import { validate } from '../utils/validation.js';
 import { isExistingFile, isMissingFile, isPlainObject, readText, readYaml } from './files.js';
 import {
@@ -63,6 +70,26 @@ export interface InitResult {
   created: string[];
   skipped: string[];
 }
+
+/**
+ * Injectables a caller may substitute for a run: the process layer a node is driven through, the
+ * signal that cancels it, and the clock its totals are measured with.
+ */
+export interface RunOverrides {
+  getAdapter?: ExecutionContext['getAdapter'];
+  spawn?: ExecutionContext['spawn'];
+  signal?: AbortSignal;
+  now?: () => number;
+}
+
+/** How a run is set up: what it is fed, and the id its history is filed under. */
+export interface CreateRunOptions extends RunOverrides {
+  input?: JsonValue;
+  runId?: string;
+}
+
+/** How an interrupted run is picked back up: where to read it from, and what to drive it with. */
+export interface ResumeRunOptions extends LoadWorkspaceOptions, RunOverrides {}
 
 /** A flow as a list shows it: what it is called and where it lives, without its graph. */
 export interface FlowSummary {
@@ -148,6 +175,30 @@ export class Workspace {
   }
 
   /**
+   * Pick an interrupted run back up. The checkpoint says which flow it belongs to, so only the run
+   * id is needed; the run comes back held, as {@link Run} does for any checkpoint, and one
+   * `resume()` releases it. Fails when the workspace keeps no history, or has none for this run.
+   */
+  static async resumeRun(
+    rootDir: string,
+    runId: string,
+    options: ResumeRunOptions = {},
+  ): Promise<Run> {
+    const workspace = await Workspace.load(rootDir, options);
+
+    if (!workspace.config.resume.enabled) {
+      throw new WorkspaceError(
+        `Run "${runId}" cannot be resumed: this workspace has resume.enabled turned off.`,
+      );
+    }
+
+    const flowId = await workspace.#findRunFlow(runId);
+    const snapshot = await FileRunStore.read({ dir: workspace.#moiraiDir, flowId, runId });
+
+    return workspace.#newRun(await workspace.loadFlow(flowId), runId, options, snapshot);
+  }
+
+  /**
    * Read one of the workspace's flows. The file name carries the id, and the flow inside has to
    * agree with it — a mismatch would file the run history under a name the picker never shows.
    */
@@ -195,11 +246,67 @@ export class Workspace {
   }
 
   /**
+   * Start a new run of one of the workspace's flows. Its history is filed under the flow and the
+   * run id, unless the workspace keeps no history at all.
+   */
+  async createRun(flow: Flow, options: CreateRunOptions = {}): Promise<Run> {
+    return this.#newRun(flow, options.runId ?? randomUUID(), options, undefined, options.input);
+  }
+
+  /**
    * Everything wrong with a flow, reported rather than thrown: the graph's own problems first, then
    * what only this workspace's registries can answer.
    */
   validateFlow(flow: Flow): FlowIssue[] {
     return [...FlowGraph.issuesOf(flow), ...registryIssuesOf(this, flow)];
+  }
+
+  get #moiraiDir(): string {
+    return moiraiDirOf(this.rootDir);
+  }
+
+  /** Assemble a run over this workspace, opening its history unless the workspace keeps none. */
+  async #newRun(
+    flow: Flow,
+    runId: string,
+    overrides: RunOverrides,
+    snapshot?: RunSnapshot,
+    input?: JsonValue,
+  ): Promise<Run> {
+    return new Run({
+      flow,
+      config: this.config,
+      agents: this.agents,
+      tools: this.tools,
+      runId,
+      input,
+      snapshot,
+      vars: this.config.vars,
+      addDirs: [this.rootDir],
+      store: await this.#openStore(flow.id, runId),
+      getAdapter: overrides.getAdapter,
+      spawn: overrides.spawn,
+      signal: overrides.signal,
+      now: overrides.now,
+    });
+  }
+
+  /** Open the run's history, or nothing when the workspace has resuming turned off. */
+  async #openStore(flowId: string, runId: string): Promise<RunStore | undefined> {
+    if (!this.config.resume.enabled) return undefined;
+
+    return FileRunStore.open({ dir: this.#moiraiDir, flowId, runId });
+  }
+
+  /** The flow a run belongs to, found by the history directory it was filed under. */
+  async #findRunFlow(runId: string): Promise<string> {
+    const historyDir = FileRunStore.historyDirOf(this.#moiraiDir);
+
+    for (const flowId of await Workspace.#listDir(historyDir)) {
+      if ((await Workspace.#listDir(path.join(historyDir, flowId))).includes(runId)) return flowId;
+    }
+
+    throw new WorkspaceError(`No run "${runId}" is recorded under ${historyDir}.`);
   }
 
   /** Merge every layer's `config.yaml` before validating, so an absent key defers to the one below. */

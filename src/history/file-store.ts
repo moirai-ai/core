@@ -15,6 +15,7 @@ export interface RunHistoryLocation {
   runId: string;
 }
 
+const HISTORY_DIR = 'history';
 const EVENTS_FILE = 'events.jsonl';
 const STATE_FILE = 'state.json';
 
@@ -63,9 +64,14 @@ export class FileRunStore implements RunStore {
     return validate(RUN_SNAPSHOT_SCHEMA, FileRunStore.#parse(content, statePath), statePath);
   }
 
-  /** Where a run's history is kept: `<dir>/history/<flowId>/<runId>`. */
+  /** Where every run of a workspace is kept: `<dir>/history`. */
+  static historyDirOf(dir: string): string {
+    return path.join(dir, HISTORY_DIR);
+  }
+
+  /** Where one run's history is kept: `<dir>/history/<flowId>/<runId>`. */
   static runDirOf(location: RunHistoryLocation): string {
-    return path.join(location.dir, 'history', location.flowId, location.runId);
+    return path.join(FileRunStore.historyDirOf(location.dir), location.flowId, location.runId);
   }
 
   append(event: MoiraiEvent): Promise<void> {
