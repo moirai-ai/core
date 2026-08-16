@@ -4,6 +4,7 @@ import {
   type AgentDefinition,
   DEFAULT_AGENT_ID,
 } from '../../src/agents/model.js';
+import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, FlowIssueCode } from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
 import { registryIssuesOf, type WorkspaceRegistries } from '../../src/workspace/validate.js';
@@ -24,6 +25,7 @@ const sqlTool: ToolDefinition = {
 
 function workspace(): WorkspaceRegistries {
   return {
+    config: CONFIG_SCHEMA.parse({ version: 1 }),
     agents: new Map([[agent.id, agent]]),
     tools: new Map([[sqlTool.id, sqlTool]]),
   };
@@ -79,6 +81,24 @@ describe('registryIssuesOf', () => {
     expect(issues.map((issue) => issue.nodeId)).toEqual(['a', 'b']);
   });
 
+  it('falls back to the workspace default agent for a node that names none', () => {
+    const flowWithoutAgent = FLOW_SCHEMA.parse({
+      version: 1,
+      id: 'f',
+      name: 'F',
+      entry: ['a'],
+      nodes: [{ id: 'a', name: 'a', type: 'agent', prompt: 'go', outputSchema: {} }],
+      edges: [],
+    });
+
+    expect(registryIssuesOf(workspace(), flowWithoutAgent)).toEqual([]);
+    expect(
+      registryIssuesOf({ ...workspace(), agents: new Map() }, flowWithoutAgent).map(
+        (issue) => issue.message,
+      ),
+    ).toEqual([`Node "a" references undefined agent "${DEFAULT_AGENT_ID}".`]);
+  });
+
   it('reports a tool the agent cannot use', () => {
     const issues = registryIssuesOf(
       workspace(),
@@ -112,6 +132,43 @@ describe('registryIssuesOf', () => {
       FlowIssueCode.UnreachableCandidate,
       FlowIssueCode.UnknownCandidate,
     ]);
+  });
+
+  it('reports a template that reads state the flow cannot give it', () => {
+    const issues = registryIssuesOf(
+      {
+        ...workspace(),
+        config: CONFIG_SCHEMA.parse({ version: 1, vars: { branch: 'main' } }),
+      },
+      flow({
+        nodes: [
+          agentNode('a', { prompt: 'Build {{ outputs.plan.spec }} on {{ vars.branch }}' }),
+          agentNode('b', { prompt: 'Ship {{ outputs.a.diff }} to {{ vars.target }}' }),
+          agentNode('c', { prompt: 'Read {{ output.a }} and {{ answers.ghost }}' }),
+        ],
+      }),
+    );
+
+    expect(issues.map((issue) => [issue.nodeId, issue.code])).toEqual([
+      ['a', FlowIssueCode.UnknownReferenceNode],
+      ['b', FlowIssueCode.UnknownReferenceVariable],
+      ['c', FlowIssueCode.UnknownReferenceSource],
+      ['c', FlowIssueCode.UnknownReferenceNode],
+    ]);
+  });
+
+  it('accepts a template that reads the run input and a node upstream of it', () => {
+    const issues = registryIssuesOf(
+      workspace(),
+      flow({
+        nodes: [
+          agentNode('a'),
+          agentNode('b', { prompt: 'Use {{ input.goal }} and {{ outputs.a }}' }),
+        ],
+      }),
+    );
+
+    expect(issues).toEqual([]);
   });
 
   it('reports a rejection edge that does not leave the node', () => {

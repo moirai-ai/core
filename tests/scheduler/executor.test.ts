@@ -29,10 +29,11 @@ import {
 } from '../../src/runs/model.js';
 import {
   type ApprovalDecision,
+  type ClarifyBridge,
   type PendingPause,
   type RunControl,
 } from '../../src/scheduler/control.js';
-import { type ExecutionContext, Scheduler } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult, Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: 'claude',
@@ -92,10 +93,7 @@ async function drive(
   adapter: CliAdapter,
   extra: Partial<ExecutionContext> = {},
   onEvent: (event: MoiraiEvent) => void = () => undefined,
-): Promise<{
-  events: MoiraiEvent[];
-  result: { status: RunStatus; outputs: Record<string, JsonValue> };
-}> {
+): Promise<{ events: MoiraiEvent[]; result: RunResult }> {
   const context: ExecutionContext = {
     flow,
     config: CONFIG_SCHEMA.parse({ version: 1 }),
@@ -417,6 +415,56 @@ describe('Scheduler.execute', () => {
     expect(result.outputs.work).toEqual({ n: 3 });
   });
 
+  it('records an answer where later prompts and conditions can read it', async () => {
+    const requests: InvocationRequest[] = [];
+    let deliver: (value: JsonValue) => void = () => undefined;
+    const answered = new Promise<JsonValue>((resolve) => {
+      deliver = resolve;
+    });
+    const bridge: ClarifyBridge = {
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async *questions() {
+        yield {
+          question: { nodeId: 'a', prompt: 'Which one?', allowFreeform: true },
+          respond: (value: JsonValue) => deliver(value),
+        };
+      },
+    };
+    const adapter: CliAdapter = {
+      ...fakeAdapter(() => ({})),
+      async *run(
+        nodeId: string,
+        request: InvocationRequest,
+      ): AsyncGenerator<MoiraiEvent, RunSummary> {
+        requests.push(request);
+
+        if (nodeId === 'a') await answered;
+
+        return { isError: false, usd: 0, output: {} };
+      },
+    };
+
+    const { events, result } = await drive(
+      flow({
+        entry: ['a'],
+        nodes: [agentNode('a'), agentNode('b', { prompt: 'chosen {{ answers.a }}' })],
+        edges: [conditionalEdge('a', 'b', "answers.a === 'B'")],
+      }),
+      adapter,
+      {
+        clarify: bridge,
+        control: {
+          requestApproval: () => Promise.resolve({ approved: true }),
+          requestAnswer: () => Promise.resolve('B'),
+        },
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(finalStates(events).b).toBe(NodeState.Succeeded);
+    expect(requests.map((request) => request.prompt)).toEqual(['p', 'chosen B']);
+  });
+
   it('starts every loop iteration on a session of its own', async () => {
     const requests: InvocationRequest[] = [];
 
@@ -733,6 +781,44 @@ describe('Scheduler.execute', () => {
     expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
   });
 
+  it('marks a node ready while a pause holds its start', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+
+    control.pause({ nodeId: 'a' });
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { control },
+      (event) => {
+        if (event.type === EventType.RunPaused) control.resume({ nodeId: 'a' });
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(stateIndex(events, 'a', NodeState.Ready)).toBeGreaterThan(-1);
+    expect(runningIndex(events, 'a')).toBeGreaterThan(stateIndex(events, 'a', NodeState.Ready));
+    expect(
+      events.filter(
+        (event) => event.type === EventType.NodeStateChanged && event.state === NodeState.Ready,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('starts a node a checkpoint left ready', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { snapshot: snapshot({ nodes: { a: { state: NodeState.Ready, iteration: 1 } } }) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(1);
+  });
+
   it('starts no entry node while the run is paused before it begins', async () => {
     const adapter = fakeAdapter(() => ({ output: {} }));
     const control = new PausingControl();
@@ -867,6 +953,22 @@ describe('Scheduler.execute', () => {
     expect(result.status).toBe(RunStatus.Succeeded);
     expect(result.outputs).toEqual({ a: { node: 'a' }, b: { node: 'b' } });
     expect(events.some((event) => event.type === EventType.NodeStateChanged)).toBe(false);
+  });
+
+  it('starts nothing when the run was canceled before it began', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const controller = new AbortController();
+
+    controller.abort();
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a'), agentNode('b')], edges: [edge('a', 'b')] }),
+      adapter,
+      { signal: controller.signal },
+    );
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(events.filter((event) => event.type === EventType.NodeStateChanged)).toEqual([]);
   });
 
   it('picks a checkpointed run up without re-running what finished', async () => {

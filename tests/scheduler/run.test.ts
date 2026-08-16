@@ -209,6 +209,31 @@ describe('Run', () => {
     expect(finalStates(events).b).toBeUndefined();
   });
 
+  it('runs nothing when it was canceled before it started', async () => {
+    const run = new Run({
+      flow: linearFlow(),
+      config: CONFIG_SCHEMA.parse({ version: 1 }),
+      agents: new Map([['claude', agentDefinition]]),
+      tools: new Map(),
+      runId: 'run-1',
+      getAdapter: () => fakeAdapter(),
+      now: () => 0,
+    });
+
+    run.cancel();
+
+    const events: MoiraiEvent[] = [];
+    const collecting = (async () => {
+      for await (const event of run.events()) events.push(event);
+    })();
+    const result = await run.start();
+
+    await collecting;
+
+    expect(result.status).toBe(RunStatus.Canceled);
+    expect(events.filter((event) => event.type === EventType.NodeStateChanged)).toEqual([]);
+  });
+
   it('holds the node a pause names until it is resumed', async () => {
     const { events, result } = await driveRun((run, event) => {
       if (event.type === EventType.RunStarted) run.pause({ nodeId: 'b', reason: 'hold b' });

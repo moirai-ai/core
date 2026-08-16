@@ -13,7 +13,7 @@ Thanks for contributing! This covers how the project is set up and the conventio
 
 | Command                      | What it does                          |
 | ---------------------------- | ------------------------------------- |
-| `yarn typecheck`             | `tsc --noEmit`                        |
+| `yarn typecheck`             | `tsc --noEmit` over `src` and `tests` |
 | `yarn lint --max-warnings=0` | ESLint (must be warning-free)         |
 | `yarn test`                  | Jest                                  |
 | `yarn build`                 | Clean → SWC (ESM + CJS) → `tsc` types |

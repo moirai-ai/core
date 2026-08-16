@@ -63,10 +63,13 @@ export const AGENT_DEFINITION_SCHEMA = z.strictObject({
   adapter: ADAPTER_SCHEMA,
   /** Per-agent override of the resolved binary path. */
   binPath: z.string().nullable().default(null),
-  defaults: z.strictObject({
-    model: z.string(),
-    effort: EFFORT_SCHEMA,
-  }),
+  /** Per-agent defaults; each falls back to the workspace's `defaults` when left out. */
+  defaults: z
+    .strictObject({
+      model: z.string().optional(),
+      effort: EFFORT_SCHEMA.optional(),
+    })
+    .prefault({}),
   /** Built-in tools this agent can expose to a node. */
   builtinTools: z.array(z.string()).default([]),
 });

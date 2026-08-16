@@ -105,6 +105,36 @@ describe('buildInvocationRequest', () => {
     expect(request.guards).toEqual({ maxTurns: 20, maxBudgetUsd: 1.5 });
   });
 
+  it('runs a node that names no agent on the workspace default', () => {
+    const request = buildInvocationRequest(
+      AGENT_NODE_SCHEMA.parse({
+        id: 'impl',
+        name: 'Node',
+        type: 'agent',
+        prompt: 'Go',
+        outputSchema: { type: 'object' },
+      }),
+      context(),
+    );
+
+    expect(request.model).toBe('sonnet');
+    expect(request.effort).toBe(Effort.Medium);
+  });
+
+  it('falls back to the workspace defaults for an agent that states none', () => {
+    const bare = AGENT_DEFINITION_SCHEMA.parse({ id: 'bare', adapter: Adapter.ClaudeCli });
+    const request = buildInvocationRequest(
+      agentNode({ id: 'impl', prompt: 'Go', agent: 'bare' }),
+      context({
+        agents: new Map([[bare.id, bare]]),
+        config: CONFIG_SCHEMA.parse({ version: 1, defaults: { model: 'opus', effort: 'high' } }),
+      }),
+    );
+
+    expect(request.model).toBe('opus');
+    expect(request.effort).toBe(Effort.High);
+  });
+
   it('continues the session the run hands it', () => {
     const request = buildInvocationRequest(
       agentNode({ id: 'impl', prompt: 'Go' }),

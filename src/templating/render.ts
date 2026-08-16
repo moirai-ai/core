@@ -40,6 +40,11 @@ export function resolveReference(reference: string, context: TemplateContext): J
   return current;
 }
 
+/** Every `{{ reference }}` a template carries, in the order they appear, braces and spacing gone. */
+export function templateReferences(text: string): string[] {
+  return [...text.matchAll(REFERENCE_PATTERN)].map((match) => match[1] ?? '');
+}
+
 /**
  * Replace every `{{ reference }}` in `text` with its run-state value: strings verbatim, other
  * scalars stringified, objects and arrays as JSON, and both `null` and absent references as

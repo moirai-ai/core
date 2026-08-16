@@ -169,7 +169,7 @@ export class Workspace {
     return new Workspace(
       rootDir,
       { ...config, vars: resolveVars(config.vars, envLookup) },
-      await Workspace.#readAgents(dirs, config),
+      await Workspace.#readAgents(dirs),
       await Workspace.#readTools(dirs, envLookup),
     );
   }
@@ -360,10 +360,7 @@ export class Workspace {
   }
 
   /** Collect the agent registry, later layers overriding earlier ones by id. */
-  static async #readAgents(
-    dirs: readonly string[],
-    config: MoiraiConfig,
-  ): Promise<Map<string, AgentDefinition>> {
+  static async #readAgents(dirs: readonly string[]): Promise<Map<string, AgentDefinition>> {
     const agents = new Map<string, AgentDefinition>();
 
     for (const dir of dirs) {
@@ -378,19 +375,15 @@ export class Workspace {
     }
 
     if (!agents.has(DEFAULT_AGENT_ID)) {
-      agents.set(DEFAULT_AGENT_ID, Workspace.#defaultAgent(config));
+      agents.set(DEFAULT_AGENT_ID, Workspace.#defaultAgent());
     }
 
     return agents;
   }
 
-  /** The agent a workspace falls back on: the Claude CLI, set up from the configured defaults. */
-  static #defaultAgent(config: MoiraiConfig): AgentDefinition {
-    return AGENT_DEFINITION_SCHEMA.parse({
-      id: DEFAULT_AGENT_ID,
-      adapter: Adapter.ClaudeCli,
-      defaults: { model: config.defaults.model, effort: config.defaults.effort },
-    });
+  /** The agent a workspace falls back on: the Claude CLI, running on the configured defaults. */
+  static #defaultAgent(): AgentDefinition {
+    return AGENT_DEFINITION_SCHEMA.parse({ id: DEFAULT_AGENT_ID, adapter: Adapter.ClaudeCli });
   }
 
   /** Collect the tool registry, resolving each server's environment references as it goes. */

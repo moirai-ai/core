@@ -1,4 +1,5 @@
 import { type Adapter, type AgentDefinition } from '../agents/model.js';
+import { agentIdOf } from '../agents/resolve.js';
 import { type MoiraiConfig, type VarValue } from '../config/model.js';
 import {
   type AgentNode,
@@ -326,6 +327,7 @@ export class Scheduler {
 
           case SignalKind.Answer: {
             this.#answers.delete(signal.nodeId);
+            this.#state.setAnswer(signal.nodeId, signal.value);
             signal.pending.respond(signal.value);
             yield this.#state.enter(signal.nodeId, NodeState.Running);
             continue;
@@ -468,7 +470,11 @@ export class Scheduler {
     for (const [nodeId, node] of this.#graph.nodes) {
       const state = this.#state.stateOf(nodeId);
 
-      if (state === NodeState.Running || state === NodeState.AwaitingInput) {
+      if (
+        state === NodeState.Running ||
+        state === NodeState.AwaitingInput ||
+        state === NodeState.Ready
+      ) {
         yield* this.#begin(nodeId);
         continue;
       }
@@ -501,11 +507,18 @@ export class Scheduler {
 
   /**
    * Start a node in the iteration it already stands in, announcing `Running` — or, when a pause
-   * holds it, keep the start back until that pause lifts.
+   * holds it, announce it `Ready` and keep the start back until that pause lifts. A run that is
+   * already over — canceled before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
+    if (this.#halted()) return;
+
     if (this.#isPaused(nodeId)) {
+      if (this.#deferredStarts.has(nodeId)) return;
+
       this.#deferredStarts.add(nodeId);
+
+      yield this.#state.enter(nodeId, NodeState.Ready);
       return;
     }
 
@@ -789,12 +802,13 @@ export class Scheduler {
     node: AgentNode | RouterNode,
     request: InvocationRequest,
   ): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const agent = this.#context.agents.get(node.agent);
+    const agentId = agentIdOf(node, this.#context.config);
+    const agent = this.#context.agents.get(agentId);
 
     if (agent === undefined) {
       return {
         ok: false,
-        message: `Node "${node.id}" references undefined agent "${node.agent}".`,
+        message: `Node "${node.id}" references undefined agent "${agentId}".`,
       };
     }
 

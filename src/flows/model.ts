@@ -42,6 +42,9 @@ export enum FlowIssueCode {
   UnknownCandidate = 'unknownCandidate',
   UnreachableCandidate = 'unreachableCandidate',
   UnknownRejectEdge = 'unknownRejectEdge',
+  UnknownReferenceSource = 'unknownReferenceSource',
+  UnknownReferenceNode = 'unknownReferenceNode',
+  UnknownReferenceVariable = 'unknownReferenceVariable',
 }
 
 /** One problem found in a flow, addressed to the node or edge that carries it. */
@@ -97,7 +100,8 @@ const baseNodeShape = {
 export const AGENT_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Agent),
-  agent: z.string(),
+  /** Agent registry id; falls back to the workspace's `defaults.agent` when left out. */
+  agent: z.string().optional(),
   model: z.string().optional(),
   effort: EFFORT_SCHEMA.optional(),
   thinking: z.boolean().optional(),
@@ -130,7 +134,8 @@ export type ScriptNode = z.infer<typeof SCRIPT_NODE_SCHEMA>;
 export const ROUTER_NODE_SCHEMA = z.strictObject({
   ...baseNodeShape,
   type: z.literal(NodeType.Router),
-  agent: z.string(),
+  /** Agent registry id; falls back to the workspace's `defaults.agent` when left out. */
+  agent: z.string().optional(),
   prompt: z.string(),
   /** Candidate successor node ids the router may choose from. */
   candidates: z.array(z.string()),
