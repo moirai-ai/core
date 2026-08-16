@@ -270,7 +270,10 @@ outputSchema:
 
 - After a node succeeds, its validated output is stored at `outputs[nodeId]`.
 - Templating resolves `{{ outputs.<id>.<path> }}`, `{{ input.<path> }}`, `{{ answers.<id> }}`,
-  and `{{ vars.<name> }}` against run-state. Missing refs fail fast at flow-validation time.
+  and `{{ vars.<name> }}` against run-state. At run time a reference that resolves to nothing
+  renders as `null` rather than failing the node; validation is what catches the mistakes worth
+  catching — a reference to a node the flow has not got, a variable the workspace has not
+  declared, or a namespace that is not run state at all (section 12).
 - **Fan-out**: one output may feed many parallel successors (same or different agents).
 - **Fan-in (wait-all)**: a node with multiple incoming edges runs only after all upstream
   source nodes reach a terminal success state; all their outputs are available in `outputs`.

@@ -134,6 +134,43 @@ describe('registryIssuesOf', () => {
     ]);
   });
 
+  it('reports a template that reads state the flow cannot give it', () => {
+    const issues = registryIssuesOf(
+      {
+        ...workspace(),
+        config: CONFIG_SCHEMA.parse({ version: 1, vars: { branch: 'main' } }),
+      },
+      flow({
+        nodes: [
+          agentNode('a', { prompt: 'Build {{ outputs.plan.spec }} on {{ vars.branch }}' }),
+          agentNode('b', { prompt: 'Ship {{ outputs.a.diff }} to {{ vars.target }}' }),
+          agentNode('c', { prompt: 'Read {{ output.a }} and {{ answers.ghost }}' }),
+        ],
+      }),
+    );
+
+    expect(issues.map((issue) => [issue.nodeId, issue.code])).toEqual([
+      ['a', FlowIssueCode.UnknownReferenceNode],
+      ['b', FlowIssueCode.UnknownReferenceVariable],
+      ['c', FlowIssueCode.UnknownReferenceSource],
+      ['c', FlowIssueCode.UnknownReferenceNode],
+    ]);
+  });
+
+  it('accepts a template that reads the run input and a node upstream of it', () => {
+    const issues = registryIssuesOf(
+      workspace(),
+      flow({
+        nodes: [
+          agentNode('a'),
+          agentNode('b', { prompt: 'Use {{ input.goal }} and {{ outputs.a }}' }),
+        ],
+      }),
+    );
+
+    expect(issues).toEqual([]);
+  });
+
   it('reports a rejection edge that does not leave the node', () => {
     const issues = registryIssuesOf(
       workspace(),

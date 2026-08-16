@@ -42,6 +42,9 @@ export enum FlowIssueCode {
   UnknownCandidate = 'unknownCandidate',
   UnreachableCandidate = 'unreachableCandidate',
   UnknownRejectEdge = 'unknownRejectEdge',
+  UnknownReferenceSource = 'unknownReferenceSource',
+  UnknownReferenceNode = 'unknownReferenceNode',
+  UnknownReferenceVariable = 'unknownReferenceVariable',
 }
 
 /** One problem found in a flow, addressed to the node or edge that carries it. */

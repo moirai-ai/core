@@ -11,6 +11,8 @@ import {
 import { type AgentDefinition } from '../agents/model.js';
 import { agentIdOf } from '../agents/resolve.js';
 import { type MoiraiConfig } from '../config/model.js';
+import { templateReferences } from '../templating/render.js';
+import { TemplateSource } from '../templating/model.js';
 import { type ToolDefinition } from '../tools/model.js';
 
 /**
@@ -25,6 +27,11 @@ export interface WorkspaceRegistries {
 
 /** `onReject` carries either this sentinel or an edge id, so it is typed as a plain string. */
 const STOP_ON_REJECT: string = ApprovalReject.Stop;
+
+/** The run-state namespaces a template may read from, by their leading segment. */
+const SOURCES = new Map<string, TemplateSource>(
+  Object.values(TemplateSource).map((source): [string, TemplateSource] => [source, source]),
+);
 
 /**
  * What a flow gets wrong about its workspace: an agent nobody registered, a tool its agent cannot
@@ -54,7 +61,67 @@ function validateNode(
 
   if (node.type === NodeType.Router) issues.push(...validateCandidates(flow, node, nodeIds));
 
-  issues.push(...validateRejectEdge(flow, node));
+  issues.push(...validateReferences(workspace, node, nodeIds), ...validateRejectEdge(flow, node));
+
+  return issues;
+}
+
+/** The templated text a node carries: what a run renders against its state before the node runs. */
+function templatesOf(node: FlowNode): string[] {
+  if (node.type === NodeType.Script) return node.input === undefined ? [] : [node.input];
+
+  return [node.prompt];
+}
+
+/**
+ * Where a node's templates point. A reference that names no node, no declared variable, or no
+ * run-state namespace at all renders as `null` — silently, at run time — so it is worth catching
+ * while the flow is being written.
+ */
+function validateReferences(
+  workspace: WorkspaceRegistries,
+  node: FlowNode,
+  nodeIds: ReadonlySet<string>,
+): FlowIssue[] {
+  const issues: FlowIssue[] = [];
+
+  for (const template of templatesOf(node)) {
+    for (const reference of templateReferences(template)) {
+      const [head, name] = reference.split('.').map((segment) => segment.trim());
+      const source = SOURCES.get(head ?? '');
+
+      if (source === undefined) {
+        issues.push({
+          code: FlowIssueCode.UnknownReferenceSource,
+          message: `Node "${node.id}" reads {{ ${reference} }}, which is not run state: use outputs, answers, vars, or input.`,
+          nodeId: node.id,
+        });
+        continue;
+      }
+
+      if (name === undefined || name === '') continue;
+
+      if (
+        (source === TemplateSource.Outputs || source === TemplateSource.Answers) &&
+        !nodeIds.has(name)
+      ) {
+        issues.push({
+          code: FlowIssueCode.UnknownReferenceNode,
+          message: `Node "${node.id}" reads {{ ${reference} }}, but the flow has no node "${name}".`,
+          nodeId: node.id,
+        });
+        continue;
+      }
+
+      if (source === TemplateSource.Vars && !(name in workspace.config.vars)) {
+        issues.push({
+          code: FlowIssueCode.UnknownReferenceVariable,
+          message: `Node "${node.id}" reads {{ ${reference} }}, but the workspace declares no variable "${name}".`,
+          nodeId: node.id,
+        });
+      }
+    }
+  }
 
   return issues;
 }
