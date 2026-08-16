@@ -1,40 +1,22 @@
-import { type Adapter } from '../agents/model.js';
-import { resolveAgentId } from '../agents/resolve.js';
-import {
-  type AgentNode,
-  type Edge,
-  EdgeKind,
-  type FlowNode,
-  NodeType,
-  type RouterNode,
-} from '../flows/model.js';
+import { type Edge, EdgeKind, type FlowNode, NodeType } from '../flows/model.js';
 import { type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
 import { ConditionEvaluator } from '../routing/condition.js';
-import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
-import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
 import {
   EdgeSignal,
   EventType,
-  type JsonValue,
   type MoiraiEvent,
   NodeState,
   type RunTotals,
 } from '../runs/model.js';
 import { describeError } from '../utils/describe-error.js';
-import { isPlainObject } from '../utils/guards.js';
-import {
-  buildInvocationRequest,
-  buildRouterInvocationRequest,
-  type InvocationBuildContext,
-} from './caller.js';
 import { type ApprovalDecision, type PendingPause, type PendingQuestion } from './control.js';
 import { type ExecutionContext, type RunResult } from './context.js';
 import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
-import { OutputValidator } from './output.js';
+import { NodeInvoker } from './node-invoker.js';
 import { PauseBook } from './pause-book.js';
-import { SignalRace } from './signal-race.js';
 import { RunRecorder } from './recorder.js';
+import { SignalRace } from './signal-race.js';
 import { type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
 import { RunTally } from './tally.js';
@@ -56,8 +38,7 @@ export class Scheduler {
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
   readonly #state: RunState;
-  readonly #getAdapter: (id: Adapter) => CliAdapter;
-  readonly #validator = new OutputValidator();
+  readonly #invoker: NodeInvoker;
   readonly #tally: RunTally;
 
   /** How each edge of the graph has signaled, and the outcomes approval gates are holding. */
@@ -76,7 +57,7 @@ export class Scheduler {
     this.#state = !snapshot
       ? new RunState(context.flow, { vars: context.vars, input: context.input })
       : RunState.restore(context.flow, snapshot);
-    this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
+    this.#invoker = new NodeInvoker({ context, graph: this.#graph, state: this.#state });
     this.#tally = new RunTally({
       now: context.now ?? (() => Date.now()),
       signal: context.signal,
@@ -304,7 +285,7 @@ export class Scheduler {
       return;
     }
 
-    this.#race.startNode(nodeId, this.#runNode(nodeId));
+    this.#race.startNode(nodeId, this.#invoker.run(nodeId));
 
     yield this.#state.enter(nodeId, NodeState.Running);
   }
@@ -532,124 +513,5 @@ export class Scheduler {
     for (const edge of this.#graph.edges.values()) {
       if (body.has(edge.from)) this.#signals.delete(edge.id);
     }
-  }
-
-  /** Run one node through its agent's adapter; unsupported node types are not yet executable. */
-  async *#runNode(nodeId: string): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const node = this.#graph.nodes.get(nodeId);
-
-    if (!node) return { ok: false, message: `Unknown node "${nodeId}".` };
-
-    if (node.type === NodeType.Agent) {
-      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext(node)));
-    }
-
-    if (node.type === NodeType.Router) return yield* this.#runRouter(node);
-
-    throw new ExecutionError(`Node type "${node.type}" is not yet supported by the scheduler.`);
-  }
-
-  /** Drive an agent or router invocation through its adapter, validating the output against schema. */
-  async *#runAgent(
-    node: AgentNode | RouterNode,
-    request: InvocationRequest,
-  ): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const agentId = resolveAgentId(node, this.#context.config);
-    const agent = this.#context.agents.get(agentId);
-
-    if (!agent) {
-      return {
-        ok: false,
-        message: `Node "${node.id}" references undefined agent "${agentId}".`,
-      };
-    }
-
-    const summary = yield* this.#getAdapter(agent.adapter).run(node.id, request, {
-      resolve: { binPathOverride: agent.binPath ?? this.#context.config.claude.binPath },
-      spawn: this.#context.spawn,
-      signal: this.#context.signal,
-    });
-
-    if (summary.sessionId) this.#state.setActiveSession(node.id, summary.sessionId);
-
-    if (summary.isError) return { ok: false };
-
-    const output = summary.output ?? null;
-    const errors = this.#validator.validate(node.outputSchema, output);
-
-    if (errors.length > 0) {
-      return {
-        ok: false,
-        message: `Node "${node.id}" output failed schema validation: ${errors.join('; ')}`,
-      };
-    }
-
-    return { ok: true, output, usd: summary.usd ?? 0 };
-  }
-
-  /** Run a router node and read its chosen successors out of the structured output. */
-  async *#runRouter(node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const outcome = yield* this.#runAgent(
-      node,
-      buildRouterInvocationRequest(node, this.#buildContext(node)),
-    );
-
-    if (!outcome.ok) return outcome;
-
-    return { ...outcome, routerNext: Scheduler.#extractRouterNext(outcome.output, node) };
-  }
-
-  /**
-   * The session a node is to continue: the one it was interrupted in when it is being re-entered,
-   * or its last one when the node keeps its context. A node that simply runs again — the usual
-   * case, and every iteration of a loop — continues nothing.
-   */
-  #resolveSessionId(node: AgentNode | RouterNode): string | undefined {
-    const active = this.#state.getActiveSession(node.id);
-
-    if (active) return active;
-
-    if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
-
-    return this.#state.getLastSession(node.id);
-  }
-
-  #buildContext(node: AgentNode | RouterNode): InvocationBuildContext {
-    return {
-      agents: this.#context.agents,
-      tools: this.#context.tools,
-      config: this.#context.config,
-      template: this.#state.templateContext(),
-      sessionId: this.#resolveSessionId(node),
-      addDirs: this.#context.addDirs,
-      clarify: this.#context.clarifyLaunch,
-    };
-  }
-
-  /** Validate and extract a router's `next` choice: string ids drawn from the node's candidates. */
-  static #extractRouterNext(output: JsonValue, node: RouterNode): string[] {
-    if (!isPlainObject(output)) {
-      throw new ExecutionError(`Router "${node.id}" must output an object with a "next" array.`);
-    }
-
-    const next = output.next;
-
-    if (!Array.isArray(next)) {
-      throw new ExecutionError(`Router "${node.id}" output is missing a "next" array.`);
-    }
-
-    const targets: string[] = [];
-
-    for (const value of next) {
-      if (typeof value !== 'string' || !node.candidates.includes(value)) {
-        throw new ExecutionError(
-          `Router "${node.id}" chose ${JSON.stringify(value)}, not a candidate.`,
-        );
-      }
-
-      targets.push(value);
-    }
-
-    return targets;
   }
 }

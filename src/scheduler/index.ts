@@ -5,6 +5,7 @@ export * from './execution-error.js';
 export * from './executor.js';
 export * from './graph.js';
 export * from './graph-error.js';
+export * from './node-invoker.js';
 export * from './output.js';
 export * from './pause-book.js';
 export * from './recorder.js';
