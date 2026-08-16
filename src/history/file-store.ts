@@ -41,7 +41,7 @@ export class FileRunStore implements RunStore {
 
   /** Create the run's history directory and open its event log for appending. */
   static async open(location: RunHistoryLocation): Promise<FileRunStore> {
-    const runDir = FileRunStore.runDirOf(location);
+    const runDir = FileRunStore.resolveRunDir(location);
 
     await mkdir(runDir, { recursive: true });
 
@@ -50,7 +50,7 @@ export class FileRunStore implements RunStore {
 
   /** Read the checkpoint a run was left at, validated against the current snapshot layout. */
   static async read(location: RunHistoryLocation): Promise<RunSnapshot> {
-    const statePath = path.join(FileRunStore.runDirOf(location), STATE_FILE);
+    const statePath = path.join(FileRunStore.resolveRunDir(location), STATE_FILE);
     let content: string;
 
     try {
@@ -65,13 +65,13 @@ export class FileRunStore implements RunStore {
   }
 
   /** Where every run of a workspace is kept: `<dir>/history`. */
-  static historyDirOf(dir: string): string {
+  static resolveHistoryDir(dir: string): string {
     return path.join(dir, HISTORY_DIR);
   }
 
   /** Where one run's history is kept: `<dir>/history/<flowId>/<runId>`. */
-  static runDirOf(location: RunHistoryLocation): string {
-    return path.join(FileRunStore.historyDirOf(location.dir), location.flowId, location.runId);
+  static resolveRunDir(location: RunHistoryLocation): string {
+    return path.join(FileRunStore.resolveHistoryDir(location.dir), location.flowId, location.runId);
   }
 
   append(event: MoiraiEvent): Promise<void> {

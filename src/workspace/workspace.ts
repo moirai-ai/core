@@ -33,17 +33,17 @@ import { Run } from '../scheduler/run.js';
 import { validate } from '../utils/validation.js';
 import { isExistingFile, isMissingFile, isPlainObject, readText, readYaml } from './files.js';
 import {
-  agentsPathOf,
-  configPathOf,
-  flowIdOf,
-  flowPathOf,
-  flowsDirOf,
-  moiraiDirOf,
-  toolsPathOf,
+  resolveAgentsPath,
+  resolveConfigPath,
+  parseFlowId,
+  resolveFlowPath,
+  resolveFlowsDir,
+  resolveMoiraiDir,
+  resolveToolsPath,
   type UserDirOptions,
-  userMoiraiDir,
+  resolveUserMoiraiDir,
 } from './layout.js';
-import { registryIssuesOf } from './validate.js';
+import { findRegistryIssues } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
 /** Where to read a workspace from; the defaults read the real home and process environment. */
@@ -135,11 +135,11 @@ export class Workspace {
    * running it after a partial setup fills in only what is missing.
    */
   static async init(rootDir: string): Promise<InitResult> {
-    const moiraiDir = moiraiDirOf(rootDir);
-    const flowsDir = flowsDirOf(moiraiDir);
+    const moiraiDir = resolveMoiraiDir(rootDir);
+    const flowsDir = resolveFlowsDir(moiraiDir);
     const result: InitResult = { moiraiDir, created: [], skipped: [] };
     const files = [
-      [configPathOf(moiraiDir), Workspace.#starterConfig()],
+      [resolveConfigPath(moiraiDir), Workspace.#starterConfig()],
       [path.join(moiraiDir, GITIGNORE_FILE), STARTER_GITIGNORE],
     ] as const;
 
@@ -162,7 +162,7 @@ export class Workspace {
 
   /** Read the workspace rooted at `rootDir`, layering its settings as described above. */
   static async load(rootDir: string, options: LoadWorkspaceOptions = {}): Promise<Workspace> {
-    const dirs = [userMoiraiDir(options), moiraiDirOf(rootDir)];
+    const dirs = [resolveUserMoiraiDir(options), resolveMoiraiDir(rootDir)];
     const config = await Workspace.#readConfig(dirs);
     const envLookup = await Workspace.#readEnvLookup(rootDir, dirs, config, options.processEnv);
 
@@ -203,7 +203,7 @@ export class Workspace {
    * agree with it — a mismatch would file the run history under a name the picker never shows.
    */
   async loadFlow(flowId: string): Promise<Flow> {
-    const filePath = flowPathOf(moiraiDirOf(this.rootDir), flowId);
+    const filePath = resolveFlowPath(resolveMoiraiDir(this.rootDir), flowId);
     const content = await readText(filePath);
 
     if (content === null)
@@ -226,11 +226,11 @@ export class Workspace {
    * the problem. Files that are not flows are left out, as is a workspace with no flows yet.
    */
   async listFlows(): Promise<FlowSummary[]> {
-    const dir = flowsDirOf(moiraiDirOf(this.rootDir));
+    const dir = resolveFlowsDir(resolveMoiraiDir(this.rootDir));
     const summaries: FlowSummary[] = [];
 
     for (const fileName of await Workspace.#listDir(dir)) {
-      const flowId = flowIdOf(fileName);
+      const flowId = parseFlowId(fileName);
 
       if (flowId === null) continue;
 
@@ -259,11 +259,11 @@ export class Workspace {
    * what only this workspace's registries can answer.
    */
   validateFlow(flow: Flow): FlowIssue[] {
-    return [...FlowGraph.issuesOf(flow), ...registryIssuesOf(this, flow)];
+    return [...FlowGraph.findIssues(flow), ...findRegistryIssues(this, flow)];
   }
 
   get #moiraiDir(): string {
-    return moiraiDirOf(this.rootDir);
+    return resolveMoiraiDir(this.rootDir);
   }
 
   /** Assemble a run over this workspace, ready to open its history when it starts. */
@@ -306,7 +306,7 @@ export class Workspace {
 
   /** The flow a run belongs to, found by the history directory it was filed under. */
   async #findRunFlow(runId: string): Promise<string> {
-    const historyDir = FileRunStore.historyDirOf(this.#moiraiDir);
+    const historyDir = FileRunStore.resolveHistoryDir(this.#moiraiDir);
 
     for (const flowId of await Workspace.#listDir(historyDir)) {
       if ((await Workspace.#listDir(path.join(historyDir, flowId))).includes(runId)) return flowId;
@@ -321,7 +321,7 @@ export class Workspace {
     let source = 'config.yaml';
 
     for (const dir of dirs) {
-      const filePath = configPathOf(dir);
+      const filePath = resolveConfigPath(dir);
       const raw = await readYaml(filePath);
 
       if (raw === null) continue;
@@ -364,7 +364,7 @@ export class Workspace {
     const agents = new Map<string, AgentDefinition>();
 
     for (const dir of dirs) {
-      const filePath = agentsPathOf(dir);
+      const filePath = resolveAgentsPath(dir);
       const raw = await readYaml(filePath);
 
       if (raw === null) continue;
@@ -394,7 +394,7 @@ export class Workspace {
     const tools = new Map<string, ToolDefinition>();
 
     for (const dir of dirs) {
-      const filePath = toolsPathOf(dir);
+      const filePath = resolveToolsPath(dir);
       const raw = await readYaml(filePath);
 
       if (raw === null) continue;

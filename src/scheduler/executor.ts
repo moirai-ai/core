@@ -1,5 +1,5 @@
 import { type Adapter, type AgentDefinition } from '../agents/model.js';
-import { agentIdOf } from '../agents/resolve.js';
+import { resolveAgentId } from '../agents/resolve.js';
 import { type MoiraiConfig, type VarValue } from '../config/model.js';
 import {
   type AgentNode,
@@ -360,11 +360,11 @@ export class Scheduler {
         }
       }
     } catch (error) {
-      yield { type: EventType.Error, message: Scheduler.#errorMessage(error) };
+      yield { type: EventType.Error, message: Scheduler.#describeError(error) };
       this.#failed = true;
     }
 
-    const status = this.#statusOf();
+    const status = this.#resolveStatus();
     const totals: RunTotals = {
       usd: this.#totalUsd,
       ms: this.#elapsed(),
@@ -425,7 +425,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Resume,
           pause,
-          reason: Scheduler.#errorMessage(error),
+          reason: Scheduler.#describeError(error),
         }),
       ),
     );
@@ -541,7 +541,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Node,
           nodeId,
-          step: { done: true, value: { ok: false, message: Scheduler.#errorMessage(error) } },
+          step: { done: true, value: { ok: false, message: Scheduler.#describeError(error) } },
         }),
       ),
     );
@@ -612,7 +612,7 @@ export class Scheduler {
         (error: unknown): LoopSignal => ({
           kind: SignalKind.Approval,
           nodeId,
-          decision: { approved: false, reason: Scheduler.#errorMessage(error) },
+          decision: { approved: false, reason: Scheduler.#describeError(error) },
         }),
       ),
     );
@@ -802,7 +802,7 @@ export class Scheduler {
     node: AgentNode | RouterNode,
     request: InvocationRequest,
   ): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const agentId = agentIdOf(node, this.#context.config);
+    const agentId = resolveAgentId(node, this.#context.config);
     const agent = this.#context.agents.get(agentId);
 
     if (agent === undefined) {
@@ -852,7 +852,7 @@ export class Scheduler {
    * or its last one when the node keeps its context. A node that simply runs again — the usual
    * case, and every iteration of a loop — continues nothing.
    */
-  #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
+  #resolveSessionId(node: AgentNode | RouterNode): string | undefined {
     const active = this.#state.getActiveSession(node.id);
 
     if (active !== undefined) return active;
@@ -868,7 +868,7 @@ export class Scheduler {
       tools: this.#context.tools,
       config: this.#context.config,
       template: this.#state.templateContext(),
-      sessionId: this.#sessionIdFor(node),
+      sessionId: this.#resolveSessionId(node),
       addDirs: this.#context.addDirs,
       clarify: this.#context.clarifyLaunch,
     };
@@ -878,7 +878,7 @@ export class Scheduler {
     return this.#failed || this.#stopped || this.#context.signal?.aborted === true;
   }
 
-  #statusOf(): RunStatus {
+  #resolveStatus(): RunStatus {
     if (this.#context.signal?.aborted === true) return RunStatus.Canceled;
 
     if (this.#failed) return RunStatus.Failed;
@@ -926,7 +926,7 @@ export class Scheduler {
     return targets;
   }
 
-  static #errorMessage(error: unknown): string {
+  static #describeError(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
   }
 }

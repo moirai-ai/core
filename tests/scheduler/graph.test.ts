@@ -146,10 +146,10 @@ describe('loopBody', () => {
   });
 });
 
-describe('FlowGraph.issuesOf', () => {
+describe('FlowGraph.findIssues', () => {
   it('finds nothing wrong with a graph that holds together', () => {
     expect(
-      FlowGraph.issuesOf(
+      FlowGraph.findIssues(
         flow({ entry: ['a'], nodes: [node('a'), node('b')], edges: [edge('a', 'b')] }),
       ),
     ).toEqual([]);
@@ -165,7 +165,7 @@ describe('FlowGraph.issuesOf', () => {
       ],
     });
 
-    expect(FlowGraph.issuesOf(broken).map((issue) => issue.code)).toEqual([
+    expect(FlowGraph.findIssues(broken).map((issue) => issue.code)).toEqual([
       FlowIssueCode.DuplicateNodeId,
       FlowIssueCode.NoEntry,
       FlowIssueCode.UnknownEdgeTarget,
@@ -176,7 +176,7 @@ describe('FlowGraph.issuesOf', () => {
   });
 
   it('addresses each problem to the node or edge that carries it', () => {
-    const issues = FlowGraph.issuesOf(
+    const issues = FlowGraph.findIssues(
       flow({ entry: ['ghost'], nodes: [node('a')], edges: [edge('a', 'nowhere')] }),
     );
 

@@ -10,7 +10,7 @@ import { GraphError } from './graph-error.js';
 /**
  * A validated flow graph: node and edge indexes, adjacency in both directions, and the set of
  * loop back-edges (loop-closing edges found by a depth-first search from the entry nodes). The
- * constructor throws a {@link GraphError} on the first problem {@link FlowGraph.issuesOf} finds,
+ * constructor throws a {@link GraphError} on the first problem {@link FlowGraph.findIssues} finds,
  * which is the same check an editor runs to list them all.
  */
 export class FlowGraph {
@@ -23,7 +23,7 @@ export class FlowGraph {
   readonly backEdgeIds: ReadonlySet<string>;
 
   constructor(flow: Flow) {
-    const [firstIssue] = FlowGraph.issuesOf(flow);
+    const [firstIssue] = FlowGraph.findIssues(flow);
 
     if (firstIssue !== undefined) throw new GraphError(firstIssue.message);
 
@@ -55,7 +55,7 @@ export class FlowGraph {
    * nothing, an entry that names no node. Reported rather than thrown, so an editor can show a
    * half-written graph's problems at once while a run refuses on the first of them.
    */
-  static issuesOf(flow: Flow): FlowIssue[] {
+  static findIssues(flow: Flow): FlowIssue[] {
     const issues: FlowIssue[] = [];
     const nodeIds = new Set<string>();
     const edgeIds = new Set<string>();
@@ -151,11 +151,11 @@ export class FlowGraph {
     return body;
   }
 
-  /** Nodes reachable from `start` along forward (non-back) edges, following `nextOf` at each step. */
+  /** Nodes reachable from `start` along forward (non-back) edges, following `selectNext` at each step. */
   #reachable(
     start: string,
     adjacency: ReadonlyMap<string, readonly Edge[]>,
-    nextOf: (edge: Edge) => string,
+    selectNext: (edge: Edge) => string,
   ): Set<string> {
     const seen = new Set<string>([start]);
     const stack = [start];
@@ -168,7 +168,7 @@ export class FlowGraph {
       for (const edge of adjacency.get(nodeId) ?? []) {
         if (this.backEdgeIds.has(edge.id)) continue;
 
-        const nextId = nextOf(edge);
+        const nextId = selectNext(edge);
 
         if (!seen.has(nextId)) {
           seen.add(nextId);

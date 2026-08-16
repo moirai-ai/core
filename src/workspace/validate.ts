@@ -9,7 +9,7 @@ import {
   type RouterNode,
 } from '../flows/model.js';
 import { type AgentDefinition } from '../agents/model.js';
-import { agentIdOf } from '../agents/resolve.js';
+import { resolveAgentId } from '../agents/resolve.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { templateReferences } from '../templating/render.js';
 import { TemplateSource } from '../templating/model.js';
@@ -36,14 +36,14 @@ const SOURCES = new Map<string, TemplateSource>(
 /**
  * What a flow gets wrong about its workspace: an agent nobody registered, a tool its agent cannot
  * use, a router choice that goes nowhere, a rejection edge that does not leave the node. Structural
- * problems of the graph itself are {@link FlowGraph.issuesOf}'s to report; `Workspace#validateFlow`
+ * problems of the graph itself are {@link FlowGraph.findIssues}'s to report; `Workspace#validateFlow`
  * puts the two together.
  */
-export function registryIssuesOf(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
-  return flow.nodes.flatMap((node) => validateNode(workspace, flow, node, nodeIdsOf(flow)));
+export function findRegistryIssues(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
+  return flow.nodes.flatMap((node) => validateNode(workspace, flow, node, collectNodeIds(flow)));
 }
 
-function nodeIdsOf(flow: Flow): ReadonlySet<string> {
+function collectNodeIds(flow: Flow): ReadonlySet<string> {
   return new Set(flow.nodes.map((node) => node.id));
 }
 
@@ -67,7 +67,7 @@ function validateNode(
 }
 
 /** The templated text a node carries: what a run renders against its state before the node runs. */
-function templatesOf(node: FlowNode): string[] {
+function collectTemplates(node: FlowNode): string[] {
   if (node.type === NodeType.Script) return node.input === undefined ? [] : [node.input];
 
   return [node.prompt];
@@ -85,7 +85,7 @@ function validateReferences(
 ): FlowIssue[] {
   const issues: FlowIssue[] = [];
 
-  for (const template of templatesOf(node)) {
+  for (const template of collectTemplates(node)) {
     for (const reference of templateReferences(template)) {
       const [head, name] = reference.split('.').map((segment) => segment.trim());
       const source = SOURCES.get(head ?? '');
@@ -131,7 +131,7 @@ function validateAgentUse(
   workspace: WorkspaceRegistries,
   node: AgentNode | RouterNode,
 ): FlowIssue[] {
-  const agentId = agentIdOf(node, workspace.config);
+  const agentId = resolveAgentId(node, workspace.config);
   const agent = workspace.agents.get(agentId);
 
   if (agent === undefined) {

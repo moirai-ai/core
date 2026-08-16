@@ -1,5 +1,5 @@
 import { type AgentDefinition } from '../agents/model.js';
-import { agentIdOf } from '../agents/resolve.js';
+import { resolveAgentId } from '../agents/resolve.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
 import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
@@ -57,7 +57,7 @@ export function buildInvocationRequest(
   node: AgentNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agentId = agentIdOf(node, context.config);
+  const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
   if (agent === undefined) {
@@ -117,7 +117,7 @@ export function buildRouterInvocationRequest(
   node: RouterNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agentId = agentIdOf(node, context.config);
+  const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
   if (agent === undefined) {
