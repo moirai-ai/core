@@ -6,7 +6,7 @@ import { Adapter, DEFAULT_AGENT_ID } from '../../src/agents/model.js';
 import { ConfigError } from '../../src/config/errors.js';
 import { EnvSource } from '../../src/config/model.js';
 import { ValidationError } from '../../src/utils/errors.js';
-import { loadWorkspace } from '../../src/workspace/load.js';
+import { Workspace } from '../../src/workspace/workspace.js';
 
 let rootDir: string;
 let userDir: string;
@@ -20,11 +20,11 @@ function repoMoiraiDir(): string {
   return path.join(rootDir, '.moirai');
 }
 
-function load(processEnv: Record<string, string | undefined> = {}) {
-  return loadWorkspace(rootDir, { moiraiHome: userDir, processEnv });
+function load(processEnv: Record<string, string | undefined> = {}): Promise<Workspace> {
+  return Workspace.load(rootDir, { moiraiHome: userDir, processEnv });
 }
 
-describe('loadWorkspace', () => {
+describe('Workspace.load', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(path.join(tmpdir(), 'moirai-root-'));
     userDir = await mkdtemp(path.join(tmpdir(), 'moirai-home-'));

@@ -6,7 +6,14 @@ import {
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
-import { type Workspace } from './load.js';
+import { type AgentDefinition } from '../agents/model.js';
+import { type ToolDefinition } from '../tools/model.js';
+
+/** The registries a flow is checked against — what a {@link Workspace} brings to the check. */
+export interface WorkspaceRegistries {
+  agents: ReadonlyMap<string, AgentDefinition>;
+  tools: ReadonlyMap<string, ToolDefinition>;
+}
 
 /** `onReject` carries either this sentinel or an edge id, so it is typed as a plain string. */
 const STOP_ON_REJECT: string = ApprovalReject.Stop;
@@ -41,7 +48,7 @@ export interface FlowIssue {
  * graph checks mirror what {@link FlowGraph} enforces at run time; the rest — agents, tools, router
  * candidates, rejection edges — can only be answered with the workspace's registries in hand.
  */
-export function validateFlow(workspace: Workspace, flow: Flow): FlowIssue[] {
+export function validateFlow(workspace: WorkspaceRegistries, flow: Flow): FlowIssue[] {
   const issues: FlowIssue[] = [];
   const nodeIds = new Set<string>();
   const edgeIds = new Set<string>();
@@ -109,7 +116,7 @@ export function validateFlow(workspace: Workspace, flow: Flow): FlowIssue[] {
 }
 
 function validateNode(
-  workspace: Workspace,
+  workspace: WorkspaceRegistries,
   flow: Flow,
   node: FlowNode,
   nodeIds: ReadonlySet<string>,
@@ -128,7 +135,10 @@ function validateNode(
 }
 
 /** The node's agent has to be registered, and each attached tool usable by that agent. */
-function validateAgentUse(workspace: Workspace, node: AgentNode | RouterNode): FlowIssue[] {
+function validateAgentUse(
+  workspace: WorkspaceRegistries,
+  node: AgentNode | RouterNode,
+): FlowIssue[] {
   const agent = workspace.agents.get(node.agent);
 
   if (agent === undefined) {

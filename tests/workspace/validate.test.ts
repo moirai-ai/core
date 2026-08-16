@@ -4,11 +4,13 @@ import {
   type AgentDefinition,
   DEFAULT_AGENT_ID,
 } from '../../src/agents/model.js';
-import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow } from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
-import { type Workspace } from '../../src/workspace/load.js';
-import { FlowIssueCode, validateFlow } from '../../src/workspace/validate.js';
+import {
+  FlowIssueCode,
+  validateFlow,
+  type WorkspaceRegistries,
+} from '../../src/workspace/validate.js';
 
 const agent: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: DEFAULT_AGENT_ID,
@@ -24,10 +26,8 @@ const sqlTool: ToolDefinition = {
   server: { name: 'sql', transport: McpTransport.Stdio, command: 'node' },
 };
 
-function workspace(): Workspace {
+function workspace(): WorkspaceRegistries {
   return {
-    rootDir: '/repo',
-    config: CONFIG_SCHEMA.parse({ version: 1 }),
     agents: new Map([[agent.id, agent]]),
     tools: new Map([[sqlTool.id, sqlTool]]),
   };

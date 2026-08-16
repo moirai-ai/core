@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { ValidationError } from '../../src/utils/errors.js';
-import { listFlows, loadFlow } from '../../src/workspace/flows.js';
+import { Workspace } from '../../src/workspace/workspace.js';
 import { WorkspaceError } from '../../src/workspace/workspace-error.js';
 
 let rootDir: string;
+let workspace: Workspace;
 
 function flowYaml(id: string, extra = ''): string {
   return `version: 1\nid: ${id}\nname: Flow ${id}\nentry: [a]\nnodes:\n  - id: a\n    name: A\n    type: agent\n    agent: claude\n    prompt: go\n    outputSchema: {}\n${extra}`;
@@ -19,9 +20,10 @@ async function writeFlow(fileName: string, content: string): Promise<void> {
   await writeFile(path.join(dir, fileName), content);
 }
 
-describe('loadFlow', () => {
+describe('Workspace#loadFlow', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(path.join(tmpdir(), 'moirai-flows-'));
+    workspace = await Workspace.load(rootDir, { moiraiHome: rootDir, processEnv: {} });
   });
 
   afterEach(async () => {
@@ -31,14 +33,14 @@ describe('loadFlow', () => {
   it('reads a flow by its id', async () => {
     await writeFlow('build.yaml', flowYaml('build'));
 
-    const flow = await loadFlow(rootDir, 'build');
+    const flow = await workspace.loadFlow('build');
 
     expect(flow.id).toBe('build');
     expect(flow.nodes).toHaveLength(1);
   });
 
   it('says where it looked when the flow is not there', async () => {
-    await expect(loadFlow(rootDir, 'missing')).rejects.toThrow(
+    await expect(workspace.loadFlow('missing')).rejects.toThrow(
       new RegExp(path.join('.moirai', 'flows', 'missing.yaml').replaceAll('\\', '\\\\'), 'u'),
     );
   });
@@ -46,19 +48,20 @@ describe('loadFlow', () => {
   it('refuses a flow whose declared id disagrees with its file name', async () => {
     await writeFlow('build.yaml', flowYaml('other'));
 
-    await expect(loadFlow(rootDir, 'build')).rejects.toThrow(WorkspaceError);
+    await expect(workspace.loadFlow('build')).rejects.toThrow(WorkspaceError);
   });
 
   it('reports a flow that does not match the schema', async () => {
     await writeFlow('build.yaml', 'version: 1\nid: build\nname: Flow\nentry: [a]\nnodes: nope\n');
 
-    await expect(loadFlow(rootDir, 'build')).rejects.toThrow(ValidationError);
+    await expect(workspace.loadFlow('build')).rejects.toThrow(ValidationError);
   });
 });
 
-describe('listFlows', () => {
+describe('Workspace#listFlows', () => {
   beforeEach(async () => {
     rootDir = await mkdtemp(path.join(tmpdir(), 'moirai-flows-'));
+    workspace = await Workspace.load(rootDir, { moiraiHome: rootDir, processEnv: {} });
   });
 
   afterEach(async () => {
@@ -69,7 +72,7 @@ describe('listFlows', () => {
     await writeFlow('zeta.yaml', flowYaml('zeta'));
     await writeFlow('alpha.yaml', `${flowYaml('alpha')}description: The first one\n`);
 
-    const flows = await listFlows(rootDir);
+    const flows = await workspace.listFlows();
 
     expect(flows.map((flow) => flow.id)).toEqual(['alpha', 'zeta']);
     expect(flows[0]?.description).toBe('The first one');
@@ -79,8 +82,8 @@ describe('listFlows', () => {
   it('still lists a flow whose graph does not validate', async () => {
     await writeFlow('broken.yaml', 'version: 1\nid: broken\nname: Broken\nnodes: nope\n');
 
-    expect((await listFlows(rootDir)).map((flow) => flow.id)).toEqual(['broken']);
-    await expect(loadFlow(rootDir, 'broken')).rejects.toThrow(ValidationError);
+    expect((await workspace.listFlows()).map((flow) => flow.id)).toEqual(['broken']);
+    await expect(workspace.loadFlow('broken')).rejects.toThrow(ValidationError);
   });
 
   it('leaves out files that are not flows', async () => {
@@ -89,10 +92,10 @@ describe('listFlows', () => {
     await writeFlow('mismatched.yaml', flowYaml('other'));
     await writeFlow('good.yaml', flowYaml('good'));
 
-    expect((await listFlows(rootDir)).map((flow) => flow.id)).toEqual(['good']);
+    expect((await workspace.listFlows()).map((flow) => flow.id)).toEqual(['good']);
   });
 
   it('lists nothing for a workspace with no flows directory', async () => {
-    expect(await listFlows(rootDir)).toEqual([]);
+    expect(await workspace.listFlows()).toEqual([]);
   });
 });

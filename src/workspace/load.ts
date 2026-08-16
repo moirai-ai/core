@@ -30,8 +30,8 @@ import {
 
 const DOTENV_FILE = '.env';
 
-/** A workspace as core sees it: where it lives, how it is configured, and what a run may draw on. */
-export interface Workspace {
+/** What reading the layers of a workspace yields, before it is handed to {@link Workspace}. */
+export interface WorkspaceParts {
   rootDir: string;
   config: MoiraiConfig;
   agents: ReadonlyMap<string, AgentDefinition>;
@@ -43,17 +43,11 @@ export interface LoadWorkspaceOptions extends UserDirOptions {
   processEnv?: Record<string, string | undefined>;
 }
 
-/**
- * Read the workspace rooted at `rootDir`. Settings come in layers — the schema's own defaults, then
- * the user's `~/.moirai`, then the repository's `.moirai` — each overriding the one before it, so a
- * machine-wide `claude.binPath` survives a repository that only sets its own model. No layer has to
- * exist: a repository with no `.moirai` at all still loads, with the built-in defaults and the
- * default `claude` agent. Flows are deliberately not layered; they belong to the repository.
- */
-export async function loadWorkspace(
+/** Read every layer of the workspace rooted at `rootDir`; {@link Workspace.load} is the way in. */
+export async function loadWorkspaceParts(
   rootDir: string,
   options: LoadWorkspaceOptions = {},
-): Promise<Workspace> {
+): Promise<WorkspaceParts> {
   const dirs = [userMoiraiDir(options), moiraiDirOf(rootDir)];
   const config = await loadConfig(dirs);
   const envLookup = await loadEnvLookup(rootDir, dirs, config, options.processEnv);
