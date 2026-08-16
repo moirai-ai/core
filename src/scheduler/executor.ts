@@ -1,20 +1,16 @@
-import { type Adapter, type AgentDefinition } from '../agents/model.js';
+import { type Adapter } from '../agents/model.js';
 import { resolveAgentId } from '../agents/resolve.js';
-import { type MoiraiConfig, type VarValue } from '../config/model.js';
 import {
   type AgentNode,
   type Edge,
   EdgeKind,
-  type Flow,
   type FlowNode,
   NodeType,
   type RouterNode,
 } from '../flows/model.js';
 import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
-import { type RunStore } from '../history/store.js';
 import { ConditionEvaluator } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
-import { type Spawner } from '../runner/process.js';
 import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
 import {
   EdgeSignal,
@@ -25,82 +21,19 @@ import {
   RunStatus,
   type RunTotals,
 } from '../runs/model.js';
-import { type ToolDefinition } from '../tools/model.js';
 import { isPlainObject } from '../utils/guards.js';
 import {
   buildInvocationRequest,
   buildRouterInvocationRequest,
-  type ClarifyLaunch,
   type InvocationBuildContext,
 } from './caller.js';
-import {
-  type ApprovalDecision,
-  type ClarifyBridge,
-  type PendingPause,
-  type PendingQuestion,
-  type RunControl,
-} from './control.js';
+import { type ApprovalDecision, type PendingPause, type PendingQuestion } from './control.js';
+import { type ExecutionContext, type RunResult } from './context.js';
 import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
+import { type LoopSignal, type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
-
-/** Everything needed to execute one flow: the graph, registries, run input, and injectable IO. */
-export interface ExecutionContext {
-  flow: Flow;
-  config: MoiraiConfig;
-  agents: ReadonlyMap<string, AgentDefinition>;
-  tools: ReadonlyMap<string, ToolDefinition>;
-  runId: string;
-  input?: JsonValue;
-  vars?: Record<string, VarValue>;
-  /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
-  snapshot?: RunSnapshot;
-  /**
-   * Opens where the run's events and checkpoints are recorded; without it the run keeps no history.
-   * Opened when the run starts and closed when it ends, so a run that is never started — or one
-   * whose flow turns out to be unrunnable — holds no file open.
-   */
-  openStore?: () => Promise<RunStore>;
-  addDirs?: readonly string[];
-  getAdapter?: (id: Adapter) => CliAdapter;
-  control?: RunControl;
-  clarify?: ClarifyBridge;
-  clarifyLaunch?: ClarifyLaunch;
-  spawn?: Spawner;
-  signal?: AbortSignal;
-  now?: () => number;
-}
-
-/** The terminal outcome of a run: its status, aggregate totals, and every node's output. */
-export interface RunResult {
-  status: RunStatus;
-  totals: RunTotals;
-  outputs: Record<string, JsonValue>;
-}
-
-/** The result of running one node: its output (on success) or a reason (on failure). */
-type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
-type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
-
-/** A resolved wait in the scheduler's race, tagged so the loop can attribute and dispatch it. */
-type LoopSignal =
-  | { kind: SignalKind.Node; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
-  | { kind: SignalKind.Approval; nodeId: string; decision: ApprovalDecision }
-  | { kind: SignalKind.Question; pending: PendingQuestion | null }
-  | { kind: SignalKind.Answer; nodeId: string; pending: PendingQuestion; value: JsonValue }
-  | { kind: SignalKind.Pause; pending: PendingPause | null }
-  | { kind: SignalKind.Resume; pause: PendingPause; reason: string };
-
-/** Discriminates the waits merged into the scheduler's race. */
-enum SignalKind {
-  Node = 'node',
-  Approval = 'approval',
-  Question = 'question',
-  Answer = 'answer',
-  Pause = 'pause',
-  Resume = 'resume',
-}
 
 /**
  * Executes one flow. Entry nodes start immediately; each node's forward incoming edges form a

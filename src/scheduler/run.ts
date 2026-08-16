@@ -15,7 +15,8 @@ import {
   type PendingPause,
   type RunControl,
 } from './control.js';
-import { type ExecutionContext, type RunResult, Scheduler } from './executor.js';
+import { type ExecutionContext, type RunResult } from './context.js';
+import { Scheduler } from './executor.js';
 
 /**
  * A single execution of a flow and its public control surface. `start()` drives the executor and

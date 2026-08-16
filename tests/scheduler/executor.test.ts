@@ -33,7 +33,8 @@ import {
   type PendingPause,
   type RunControl,
 } from '../../src/scheduler/control.js';
-import { type ExecutionContext, type RunResult, Scheduler } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult } from '../../src/scheduler/context.js';
+import { Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: 'claude',

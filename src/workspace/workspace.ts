@@ -27,7 +27,7 @@ import { type RunSnapshot } from '../history/model.js';
 import { type RunStore } from '../history/store.js';
 import { type JsonValue } from '../runs/model.js';
 import { TOOLS_FILE_SCHEMA, type ToolDefinition } from '../tools/model.js';
-import { type ExecutionContext } from '../scheduler/executor.js';
+import { type ExecutionContext } from '../scheduler/context.js';
 import { FlowGraph } from '../scheduler/graph.js';
 import { Run } from '../scheduler/run.js';
 import { validate } from '../utils/validation.js';

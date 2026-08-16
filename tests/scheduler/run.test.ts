@@ -27,7 +27,7 @@ import {
 } from '../../src/history/model.js';
 import { type RunStore } from '../../src/history/store.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
-import { type ExecutionContext, type RunResult } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult } from '../../src/scheduler/context.js';
 import { Run } from '../../src/scheduler/run.js';
 
 function clarifySocketPath(request: InvocationRequest): string {
