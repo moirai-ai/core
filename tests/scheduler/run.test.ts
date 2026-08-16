@@ -150,7 +150,7 @@ async function driveRun(
   });
   const events: MoiraiEvent[] = [];
   const collecting = (async () => {
-    for await (const event of run.events()) {
+    for await (const event of run.watchEvents()) {
       events.push(event);
       react(run, event);
     }
@@ -224,7 +224,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) events.push(event);
+      for await (const event of run.watchEvents()) events.push(event);
     })();
     const result = await run.start();
 
@@ -283,7 +283,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         events.push(event);
         if (event.type === EventType.RunPaused) run.resume();
       }
@@ -386,7 +386,7 @@ describe('Run', () => {
     });
 
     const bridge: ClarifyBridge = {
-      async *questions() {
+      async *watchQuestions() {
         yield {
           question: { nodeId: 'a', prompt: 'Which option?', allowFreeform: true },
           respond: (value) => deliver(value),
@@ -425,7 +425,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         events.push(event);
         if (event.type === EventType.NodeQuestion) run.answer(event.nodeId, 'B');
       }
@@ -485,7 +485,7 @@ describe('Run', () => {
     });
 
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         if (event.type === EventType.NodeQuestion) run.answer(event.nodeId, 'chosen');
       }
     })();

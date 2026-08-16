@@ -52,7 +52,7 @@ async function loadWorkspace(): Promise<Workspace> {
 async function drain(run: Run): Promise<MoiraiEvent[]> {
   const events: MoiraiEvent[] = [];
   const collecting = (async () => {
-    for await (const event of run.events()) {
+    for await (const event of run.watchEvents()) {
       events.push(event);
 
       if (event.type === EventType.RunPaused) run.resume();

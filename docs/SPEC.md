@@ -450,7 +450,7 @@ a run without spawning anything.
 ```ts
 interface Run {
   readonly id: string;
-  events(): AsyncIterable<MoiraiEvent>; // or .on(event, cb)
+  watchEvents(): AsyncIterable<MoiraiEvent>; // or .on(event, cb)
   answer(nodeId: string, value: unknown): void;
   approve(nodeId: string): void;
   reject(nodeId: string, opts?: { reason?: string }): void;

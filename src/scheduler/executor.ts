@@ -166,7 +166,7 @@ export class Scheduler {
         : RunState.restore(context.flow, snapshot);
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
     this.#now = context.now ?? (() => Date.now());
-    this.#pauseStream = context.control?.pauses?.()[Symbol.asyncIterator]();
+    this.#pauseStream = context.control?.watchPauses?.()[Symbol.asyncIterator]();
     this.#elapsedBefore = snapshot?.totals.ms ?? 0;
     this.#totalUsd = snapshot?.totals.usd ?? 0;
     this.#succeededCount = snapshot?.totals.nodes ?? 0;
@@ -266,7 +266,7 @@ export class Scheduler {
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
-    const questions = this.#context.clarify?.questions()[Symbol.asyncIterator]();
+    const questions = this.#context.clarify?.watchQuestions()[Symbol.asyncIterator]();
     let questionNext = questions !== undefined ? Scheduler.#primeQuestion(questions) : undefined;
 
     try {

@@ -54,7 +54,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
     await unlink(this.socketPath).catch(() => undefined);
   }
 
-  async *questions(): AsyncGenerator<PendingQuestion> {
+  async *watchQuestions(): AsyncGenerator<PendingQuestion> {
     let index = 0;
 
     while (true) {

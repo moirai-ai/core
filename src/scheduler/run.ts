@@ -18,7 +18,7 @@ import { type ExecutionContext, type RunResult, Scheduler } from './executor.js'
 
 /**
  * A single execution of a flow and its public control surface. `start()` drives the executor and
- * resolves with the {@link RunResult}; `events()` streams events to any number of consumers; and
+ * resolves with the {@link RunResult}; `watchEvents()` streams events to any number of consumers; and
  * `approve`/`reject`/`answer`/`pause`/`resume`/`cancel` feed decisions back in. It implements
  * {@link RunControl}, so the executor obtains them through the same object the caller drives — no
  * separate channel.
@@ -41,7 +41,7 @@ export class Run implements RunControl {
   readonly #pauseQueue: PendingPause[] = [];
   #pauseWake: ((result: IteratorResult<PendingPause>) => void) | undefined;
 
-  // The replayable event stream shared with `events()` consumers.
+  // The replayable event stream shared with `watchEvents()` consumers.
   readonly #buffer: MoiraiEvent[] = [];
   #wakeups: (() => void)[] = [];
   #closed = false;
@@ -58,7 +58,7 @@ export class Run implements RunControl {
   }
 
   /**
-   * Run the flow to completion, streaming its events to `events()` consumers along the way. When
+   * Run the flow to completion, streaming its events to `watchEvents()` consumers along the way. When
    * any node clarifies, a {@link SocketClarifyBridge} is started for the run and torn down at the
    * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller.
    */
@@ -101,7 +101,7 @@ export class Run implements RunControl {
   }
 
   /** Stream the run's events; may be consumed by more than one reader, each from the start. */
-  async *events(): AsyncGenerator<MoiraiEvent> {
+  async *watchEvents(): AsyncGenerator<MoiraiEvent> {
     let index = 0;
 
     while (true) {
@@ -224,7 +224,7 @@ export class Run implements RunControl {
    * {@link RunControl}: the pauses `pause()` raises, handed over in order. Written out rather than
    * as an async generator so that a pause reaches the executor on the tick it is raised.
    */
-  pauses(): AsyncIterable<PendingPause> {
+  watchPauses(): AsyncIterable<PendingPause> {
     return {
       [Symbol.asyncIterator]: () => ({
         next: (): Promise<IteratorResult<PendingPause>> => {
