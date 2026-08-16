@@ -1,6 +1,7 @@
 export * from './graph.js';
 export * from './graph-error.js';
 export * from './caller.js';
+export * from './recorder.js';
 export * from './state.js';
 export * from './tally.js';
 export * from './output.js';

@@ -31,6 +31,7 @@ import { type ExecutionContext, type RunResult } from './context.js';
 import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
+import { RunRecorder } from './recorder.js';
 import { type LoopSignal, type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
 import { RunTally } from './tally.js';
@@ -48,15 +49,6 @@ import { RunTally } from './tally.js';
  * delivered in order once the pause is lifted.
  */
 export class Scheduler {
-  /** The events after which the run has reached a state worth checkpointing. */
-  static readonly #CHECKPOINTED_EVENTS = new Set([
-    EventType.NodeStateChanged,
-    EventType.NodeSession,
-    EventType.RunPaused,
-    EventType.RunResumed,
-    EventType.RunFinished,
-  ]);
-
   // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
@@ -110,38 +102,12 @@ export class Scheduler {
    */
   static async *execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
     const scheduler = new Scheduler(context);
+    const recorder = new RunRecorder({
+      openStore: context.openStore,
+      takeSnapshot: () => scheduler.#snapshot(),
+    });
 
-    return yield* scheduler.#record(scheduler.#run());
-  }
-
-  /**
-   * Mirror a run into its store on the way out: each event is logged before the caller sees it, and
-   * the ones that leave the run in a new state are followed by a checkpoint.
-   */
-  async *#record(
-    events: AsyncGenerator<MoiraiEvent, RunResult>,
-  ): AsyncGenerator<MoiraiEvent, RunResult> {
-    const store = await this.#context.openStore?.();
-
-    if (!store) return yield* events;
-
-    try {
-      let step = await events.next();
-
-      while (!step.done) {
-        await store.append(step.value);
-
-        if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
-
-        yield step.value;
-
-        step = await events.next();
-      }
-
-      return step.value;
-    } finally {
-      await store.close();
-    }
+    return yield* recorder.record(scheduler.#run());
   }
 
   /** The run as it stands: what a resumed run is rebuilt from. */
@@ -166,16 +132,6 @@ export class Scheduler {
     for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
 
     return pauses;
-  }
-
-  /**
-   * Take from a running node's event whatever the run-state has to remember — its session, which a
-   * checkpoint needs while the node is still in flight, not only once it ends.
-   */
-  #observe(event: MoiraiEvent): void {
-    if (event.type !== EventType.NodeSession) return;
-
-    this.#state.setActiveSession(event.nodeId, event.sessionId);
   }
 
   /**
@@ -261,7 +217,7 @@ export class Scheduler {
 
           case SignalKind.Node: {
             if (!signal.step.done) {
-              this.#observe(signal.step.value);
+              this.#state.observe(signal.step.value);
 
               yield signal.step.value;
               this.#prime(signal.nodeId);

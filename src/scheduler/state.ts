@@ -102,6 +102,16 @@ export class RunState {
     return this.#states.get(nodeId) ?? NodeState.Pending;
   }
 
+  /**
+   * Take from a running node's event whatever this state has to remember — its session, which a
+   * checkpoint needs while the node is still in flight, not only once it ends.
+   */
+  observe(event: MoiraiEvent): void {
+    if (event.type !== EventType.NodeSession) return;
+
+    this.setActiveSession(event.nodeId, event.sessionId);
+  }
+
   /** Set a node's lifecycle state without announcing it; used for silent resets such as re-arm. */
   setState(nodeId: string, state: NodeState): void {
     this.#states.set(nodeId, state);
