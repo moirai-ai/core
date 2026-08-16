@@ -469,7 +469,11 @@ export class Scheduler {
     for (const [nodeId, node] of this.#graph.nodes) {
       const state = this.#state.stateOf(nodeId);
 
-      if (state === NodeState.Running || state === NodeState.AwaitingInput) {
+      if (
+        state === NodeState.Running ||
+        state === NodeState.AwaitingInput ||
+        state === NodeState.Ready
+      ) {
         yield* this.#begin(nodeId);
         continue;
       }
@@ -502,14 +506,18 @@ export class Scheduler {
 
   /**
    * Start a node in the iteration it already stands in, announcing `Running` — or, when a pause
-   * holds it, keep the start back until that pause lifts. A run that is already over — canceled
-   * before it was even started, or failed elsewhere — starts nothing.
+   * holds it, announce it `Ready` and keep the start back until that pause lifts. A run that is
+   * already over — canceled before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
     if (this.#halted()) return;
 
     if (this.#isPaused(nodeId)) {
+      if (this.#deferredStarts.has(nodeId)) return;
+
       this.#deferredStarts.add(nodeId);
+
+      yield this.#state.enter(nodeId, NodeState.Ready);
       return;
     }
 

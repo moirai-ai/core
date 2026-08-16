@@ -784,6 +784,44 @@ describe('Scheduler.execute', () => {
     expect(finalStates(events)).toEqual({ a: NodeState.Succeeded, b: NodeState.Succeeded });
   });
 
+  it('marks a node ready while a pause holds its start', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+    const control = new PausingControl();
+
+    control.pause({ nodeId: 'a' });
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { control },
+      (event) => {
+        if (event.type === EventType.RunPaused) control.resume({ nodeId: 'a' });
+      },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(stateIndex(events, 'a', NodeState.Ready)).toBeGreaterThan(-1);
+    expect(runningIndex(events, 'a')).toBeGreaterThan(stateIndex(events, 'a', NodeState.Ready));
+    expect(
+      events.filter(
+        (event) => event.type === EventType.NodeStateChanged && event.state === NodeState.Ready,
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('starts a node a checkpoint left ready', async () => {
+    const adapter = fakeAdapter(() => ({ output: {} }));
+
+    const { events, result } = await drive(
+      flow({ entry: ['a'], nodes: [agentNode('a')], edges: [] }),
+      adapter,
+      { snapshot: snapshot({ nodes: { a: { state: NodeState.Ready, iteration: 1 } } }) },
+    );
+
+    expect(result.status).toBe(RunStatus.Succeeded);
+    expect(runningCount(events, 'a')).toBe(1);
+  });
+
   it('starts no entry node while the run is paused before it begins', async () => {
     const adapter = fakeAdapter(() => ({ output: {} }));
     const control = new PausingControl();
