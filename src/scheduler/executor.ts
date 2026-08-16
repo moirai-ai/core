@@ -32,6 +32,12 @@ import { RunTally } from './tally.js';
  * the race and its pending starts are kept back, while every other branch keeps running. The node
  * itself is left alone — its process keeps going, but nothing pulls its stream, so its events are
  * delivered in order once the pause is lifted.
+ *
+ * What the loop coordinates lives beside it: a {@link SignalRace} holds everything being waited on,
+ * a {@link PauseBook} the pauses and the starts they hold back, a {@link NodeInvoker} the running of
+ * a single node, a {@link RunTally} what the run has spent and whether it is over, and a
+ * {@link RunRecorder} the history it leaves behind. This class owns only the graph walk: what starts,
+ * what each edge signals, and what a finished node routes to.
  */
 export class Scheduler {
   // Inputs and resolved dependencies.
