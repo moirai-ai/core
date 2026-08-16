@@ -35,12 +35,12 @@ function formatPath(path: readonly PropertyKey[]): string {
   for (const segment of path) {
     if (typeof segment === 'number') {
       result += `[${segment}]`;
-    } else if (result === '') {
+    } else if (!result) {
       result += String(segment);
     } else {
       result += `.${String(segment)}`;
     }
   }
 
-  return result === '' ? '(root)' : result;
+  return result || '(root)';
 }

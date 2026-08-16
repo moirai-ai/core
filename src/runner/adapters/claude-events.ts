@@ -80,7 +80,7 @@ export async function* mapClaudeStream(
     }
 
     const init = INIT_LINE.safeParse(line);
-    if (init.success && init.data.session_id !== undefined) {
+    if (init.success && init.data.session_id) {
       summary.sessionId = init.data.session_id;
 
       yield { type: EventType.NodeSession, nodeId, sessionId: init.data.session_id };
@@ -172,7 +172,7 @@ function* mapResult(
 }
 
 function toUsage(usage?: { input_tokens?: number; output_tokens?: number }): Usage | undefined {
-  if (usage === undefined) return undefined;
+  if (!usage) return undefined;
 
   return { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
 }

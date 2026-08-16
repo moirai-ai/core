@@ -50,11 +50,11 @@ export class Run implements RunControl {
     this.id = context.runId;
     this.#baseContext = context;
 
-    if (context.signal !== undefined) {
+    if (context.signal) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
     }
 
-    if (context.snapshot !== undefined) this.#rehydratePauses(context.snapshot);
+    if (context.snapshot) this.#rehydratePauses(context.snapshot);
   }
 
   /**
@@ -65,21 +65,20 @@ export class Run implements RunControl {
   async start(): Promise<RunResult> {
     // An injected bridge is owned by the caller; a self-managed one is started and closed here.
     const owned =
-      this.#baseContext.clarify === undefined && this.#needsClarify()
+      !this.#baseContext.clarify && this.#needsClarify()
         ? new SocketClarifyBridge(this.#socketPath())
         : undefined;
 
-    if (owned !== undefined) await owned.start();
+    if (owned) await owned.start();
 
     const context: ExecutionContext = {
       ...this.#baseContext,
       control: this,
       signal: this.#controller.signal,
       clarify: this.#baseContext.clarify ?? owned,
-      clarifyLaunch:
-        owned === undefined
-          ? this.#baseContext.clarifyLaunch
-          : { socketPath: owned.socketPath, command: process.execPath, args: [Run.#askBinPath()] },
+      clarifyLaunch: !owned
+        ? this.#baseContext.clarifyLaunch
+        : { socketPath: owned.socketPath, command: process.execPath, args: [Run.#askBinPath()] },
     };
 
     try {
@@ -96,7 +95,7 @@ export class Run implements RunControl {
       this.#closed = true;
       this.#wake();
 
-      if (owned !== undefined) await owned.close();
+      if (owned) await owned.close();
     }
   }
 
@@ -131,7 +130,7 @@ export class Run implements RunControl {
   answer(nodeId: string, value: JsonValue): void {
     const resolve = this.#pendingAnswers.get(nodeId);
 
-    if (resolve !== undefined) {
+    if (resolve) {
       this.#pendingAnswers.delete(nodeId);
       resolve(value);
       return;
@@ -155,7 +154,7 @@ export class Run implements RunControl {
 
     this.#pauseWake = undefined;
 
-    if (wake === undefined) {
+    if (!wake) {
       this.#pauseQueue.push(pending);
       return;
     }
@@ -167,7 +166,7 @@ export class Run implements RunControl {
   resume(options: { nodeId?: string; reason?: string } = {}): void {
     const lift = this.#pauseResumes.get(options.nodeId);
 
-    if (lift === undefined) return;
+    if (!lift) return;
 
     this.#pauseResumes.delete(options.nodeId);
     lift(options.reason ?? 'resumed by request');
@@ -195,7 +194,7 @@ export class Run implements RunControl {
     return new Promise((resolve) => {
       const buffered = this.#bufferedDecisions.get(request.nodeId);
 
-      if (buffered !== undefined) {
+      if (buffered) {
         this.#bufferedDecisions.delete(request.nodeId);
         resolve(buffered);
         return;
@@ -230,7 +229,7 @@ export class Run implements RunControl {
         next: (): Promise<IteratorResult<PendingPause>> => {
           const pending = this.#pauseQueue.shift();
 
-          if (pending !== undefined) return Promise.resolve({ done: false, value: pending });
+          if (pending) return Promise.resolve({ done: false, value: pending });
 
           return new Promise((resolve) => {
             this.#pauseWake = resolve;
@@ -246,12 +245,12 @@ export class Run implements RunControl {
    * picking a run up after an interruption is the same move as lifting an ordinary pause.
    */
   #rehydratePauses(snapshot: RunSnapshot): void {
-    const runPause = snapshot.pauses.find((pause) => pause.nodeId === undefined);
+    const runPause = snapshot.pauses.find((pause) => !pause.nodeId);
 
     this.pause({ reason: runPause?.reason ?? 'resumed from checkpoint' });
 
     for (const pause of snapshot.pauses) {
-      if (pause.nodeId !== undefined) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
+      if (pause.nodeId) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
     }
   }
 
@@ -268,7 +267,7 @@ export class Run implements RunControl {
   #decide(nodeId: string, decision: ApprovalDecision): void {
     const resolve = this.#pendingApprovals.get(nodeId);
 
-    if (resolve !== undefined) {
+    if (resolve) {
       this.#pendingApprovals.delete(nodeId);
       resolve(decision);
       return;

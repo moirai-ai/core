@@ -31,7 +31,7 @@ export function parseDotenv(content: string): Record<string, string> {
   for (const rawLine of content.split(/\r?\n/u)) {
     const line = rawLine.trim();
 
-    if (line === '' || line.startsWith('#')) continue;
+    if (!line || line.startsWith('#')) continue;
 
     const withoutExport = line.startsWith('export ') ? line.slice('export '.length).trim() : line;
     const separatorIndex = withoutExport.indexOf('=');
@@ -40,7 +40,7 @@ export function parseDotenv(content: string): Record<string, string> {
 
     const key = withoutExport.slice(0, separatorIndex).trim();
 
-    if (key === '') continue;
+    if (!key) continue;
 
     result[key] = stripQuotes(withoutExport.slice(separatorIndex + 1).trim());
   }

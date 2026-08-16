@@ -68,7 +68,7 @@ function validateNode(
 
 /** The templated text a node carries: what a run renders against its state before the node runs. */
 function collectTemplates(node: FlowNode): string[] {
-  if (node.type === NodeType.Script) return node.input === undefined ? [] : [node.input];
+  if (node.type === NodeType.Script) return !node.input ? [] : [node.input];
 
   return [node.prompt];
 }
@@ -90,7 +90,7 @@ function validateReferences(
       const [head, name] = reference.split('.').map((segment) => segment.trim());
       const source = SOURCES.get(head ?? '');
 
-      if (source === undefined) {
+      if (!source) {
         issues.push({
           code: FlowIssueCode.UnknownReferenceSource,
           message: `Node "${node.id}" reads {{ ${reference} }}, which is not run state: use outputs, answers, vars, or input.`,
@@ -99,7 +99,7 @@ function validateReferences(
         continue;
       }
 
-      if (name === undefined || name === '') continue;
+      if (!name) continue;
 
       if (
         (source === TemplateSource.Outputs || source === TemplateSource.Answers) &&
@@ -134,7 +134,7 @@ function validateAgentUse(
   const agentId = resolveAgentId(node, workspace.config);
   const agent = workspace.agents.get(agentId);
 
-  if (agent === undefined) {
+  if (!agent) {
     return [
       {
         code: FlowIssueCode.UnknownAgent,
@@ -151,7 +151,7 @@ function validateAgentUse(
   for (const toolId of node.tools ?? []) {
     const tool = workspace.tools.get(toolId);
 
-    if (tool === undefined) {
+    if (!tool) {
       if (agent.builtinTools.includes(toolId)) continue;
 
       issues.push({
@@ -211,7 +211,7 @@ function validateCandidates(
 function validateRejectEdge(flow: Flow, node: FlowNode): FlowIssue[] {
   const onReject = node.approval?.onReject;
 
-  if (onReject === undefined || onReject === STOP_ON_REJECT) return [];
+  if (!onReject || onReject === STOP_ON_REJECT) return [];
 
   if (flow.edges.some((edge) => edge.id === onReject && edge.from === node.id)) return [];
 

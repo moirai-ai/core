@@ -17,7 +17,7 @@ export async function readText(filePath: string): Promise<string | null> {
 export async function readYaml(filePath: string): Promise<unknown> {
   const content = await readText(filePath);
 
-  return content === null ? null : parseYaml(content, filePath);
+  return !content ? null : parseYaml(content, filePath);
 }
 
 /** Structural rather than `instanceof`: a filesystem error may come from another realm. */

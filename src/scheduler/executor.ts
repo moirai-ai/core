@@ -160,10 +160,9 @@ export class Scheduler {
 
     this.#context = context;
     this.#graph = new FlowGraph(context.flow);
-    this.#state =
-      snapshot === undefined
-        ? new RunState(context.flow, { vars: context.vars, input: context.input })
-        : RunState.restore(context.flow, snapshot);
+    this.#state = !snapshot
+      ? new RunState(context.flow, { vars: context.vars, input: context.input })
+      : RunState.restore(context.flow, snapshot);
     this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
     this.#now = context.now ?? (() => Date.now());
     this.#pauseStream = context.control?.watchPauses?.()[Symbol.asyncIterator]();
@@ -197,7 +196,7 @@ export class Scheduler {
   ): AsyncGenerator<MoiraiEvent, RunResult> {
     const store = await this.#context.openStore?.();
 
-    if (store === undefined) return yield* events;
+    if (!store) return yield* events;
 
     try {
       let step = await events.next();
@@ -239,7 +238,7 @@ export class Scheduler {
   #pauseSnapshots(): PauseSnapshot[] {
     const pauses: PauseSnapshot[] = [];
 
-    if (this.#runPause !== undefined) pauses.push({ reason: this.#runPause.reason });
+    if (this.#runPause) pauses.push({ reason: this.#runPause.reason });
 
     for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
 
@@ -267,10 +266,10 @@ export class Scheduler {
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
     const questions = this.#context.clarify?.watchQuestions()[Symbol.asyncIterator]();
-    let questionNext = questions !== undefined ? Scheduler.#primeQuestion(questions) : undefined;
+    let questionNext = questions ? Scheduler.#primeQuestion(questions) : undefined;
 
     try {
-      if (this.#context.snapshot === undefined) {
+      if (!this.#context.snapshot) {
         for (const entryId of this.#graph.entry) yield* this.#beginIteration(entryId);
       } else {
         yield* this.#pickUpCheckpoint();
@@ -295,7 +294,7 @@ export class Scheduler {
 
         switch (signal.kind) {
           case SignalKind.Pause: {
-            if (signal.pending === null) {
+            if (!signal.pending) {
               this.#pauseWait = undefined;
               continue;
             }
@@ -316,7 +315,7 @@ export class Scheduler {
           }
 
           case SignalKind.Question: {
-            if (signal.pending === null || questions === undefined) {
+            if (!signal.pending || !questions) {
               questionNext = undefined;
             } else {
               questionNext = Scheduler.#primeQuestion(questions);
@@ -396,7 +395,7 @@ export class Scheduler {
   #watchPauses(): void {
     const stream = this.#pauseStream;
 
-    if (stream === undefined) return;
+    if (!stream) return;
 
     this.#pauseWait = stream.next().then(
       (result): LoopSignal => {
@@ -412,7 +411,7 @@ export class Scheduler {
 
   /** Record a raised pause and wait for the resume that lifts it, tagged for the race. */
   #hold(pause: PendingPause): void {
-    if (pause.nodeId === undefined) {
+    if (!pause.nodeId) {
       this.#runPause = pause;
     } else {
       this.#nodePauses.set(pause.nodeId, pause);
@@ -435,7 +434,7 @@ export class Scheduler {
   *#lift(pause: PendingPause, reason: string): Generator<MoiraiEvent> {
     this.#resumeWaits.delete(pause);
 
-    if (pause.nodeId === undefined) {
+    if (!pause.nodeId) {
       this.#runPause = undefined;
     } else if (this.#nodePauses.get(pause.nodeId) === pause) {
       this.#nodePauses.delete(pause.nodeId);
@@ -532,7 +531,7 @@ export class Scheduler {
   #prime(nodeId: string): void {
     const generator = this.#running.get(nodeId);
 
-    if (generator === undefined) return;
+    if (!generator) return;
 
     this.#nexts.set(
       nodeId,
@@ -550,7 +549,7 @@ export class Scheduler {
   /** Handle a finished node: record its result, then route onward or pause for an approval. */
   *#settle(nodeId: string, outcome: NodeOutcome): Generator<MoiraiEvent> {
     if (!outcome.ok) {
-      if (outcome.message !== undefined) {
+      if (outcome.message) {
         yield { type: EventType.Error, nodeId, message: outcome.message };
       }
 
@@ -564,7 +563,7 @@ export class Scheduler {
 
     const node = this.#graph.nodes.get(nodeId);
 
-    if (node === undefined) return;
+    if (!node) return;
 
     if (node.approval?.required === true) {
       yield* this.#requestApproval(nodeId, node, outcome);
@@ -588,7 +587,7 @@ export class Scheduler {
   ): Generator<MoiraiEvent> {
     const control = this.#context.control;
 
-    if (control === undefined) {
+    if (!control) {
       yield {
         type: EventType.Error,
         nodeId,
@@ -625,7 +624,7 @@ export class Scheduler {
 
     this.#pendingOutcomes.delete(nodeId);
 
-    if (outcome === undefined || node === undefined) return;
+    if (!outcome || !node) return;
 
     this.#succeededCount++;
 
@@ -643,7 +642,7 @@ export class Scheduler {
       (edge) => edge.id === onReject,
     );
 
-    if (rejectEdge === undefined) {
+    if (!rejectEdge) {
       this.#stopped = true;
       return;
     }
@@ -660,7 +659,7 @@ export class Scheduler {
     const { nodeId, prompt, options, allowFreeform } = pending.question;
     const control = this.#context.control;
 
-    if (control === undefined) {
+    if (!control) {
       pending.respond(null);
       return;
     }
@@ -746,7 +745,7 @@ export class Scheduler {
 
     const node = this.#graph.nodes.get(headerId);
 
-    if (node === undefined) return;
+    if (!node) return;
 
     const maxIterations = node.guards?.maxIterations ?? this.#context.flow.settings.maxIterations;
 
@@ -786,7 +785,7 @@ export class Scheduler {
   async *#runNode(nodeId: string): AsyncGenerator<MoiraiEvent, NodeOutcome> {
     const node = this.#graph.nodes.get(nodeId);
 
-    if (node === undefined) return { ok: false, message: `Unknown node "${nodeId}".` };
+    if (!node) return { ok: false, message: `Unknown node "${nodeId}".` };
 
     if (node.type === NodeType.Agent) {
       return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext(node)));
@@ -805,7 +804,7 @@ export class Scheduler {
     const agentId = resolveAgentId(node, this.#context.config);
     const agent = this.#context.agents.get(agentId);
 
-    if (agent === undefined) {
+    if (!agent) {
       return {
         ok: false,
         message: `Node "${node.id}" references undefined agent "${agentId}".`,
@@ -818,7 +817,7 @@ export class Scheduler {
       signal: this.#context.signal,
     });
 
-    if (summary.sessionId !== undefined) this.#state.setActiveSession(node.id, summary.sessionId);
+    if (summary.sessionId) this.#state.setActiveSession(node.id, summary.sessionId);
 
     if (summary.isError) return { ok: false };
 
@@ -855,7 +854,7 @@ export class Scheduler {
   #resolveSessionId(node: AgentNode | RouterNode): string | undefined {
     const active = this.#state.getActiveSession(node.id);
 
-    if (active !== undefined) return active;
+    if (active) return active;
 
     if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
 

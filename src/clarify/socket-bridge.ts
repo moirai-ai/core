@@ -87,11 +87,11 @@ export class SocketClarifyBridge implements ClarifyBridge {
   }
 
   #handleLine(line: string, socket: Socket): void {
-    if (line.trim() === '') return;
+    if (!line.trim()) return;
 
     const message = SocketClarifyBridge.#parseAsk(line);
 
-    if (message === null) return;
+    if (!message) return;
 
     const question: ClarifyQuestion = {
       nodeId: message.nodeId,

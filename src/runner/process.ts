@@ -79,13 +79,13 @@ function nodeSpawner(request: SpawnRequest): SpawnedProcess {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
-  if (child.stdin === null || child.stdout === null || child.stderr === null) {
+  if (!child.stdin || !child.stdout || !child.stderr) {
     throw new ProcessError('Failed to open the process stdio pipes.', null, '');
   }
 
   const { stdin } = child;
 
-  if (request.stdin !== undefined) stdin.write(request.stdin);
+  if (request.stdin) stdin.write(request.stdin);
   stdin.end();
 
   return {

@@ -25,7 +25,7 @@ export class FlowGraph {
   constructor(flow: Flow) {
     const [firstIssue] = FlowGraph.findIssues(flow);
 
-    if (firstIssue !== undefined) throw new GraphError(firstIssue.message);
+    if (firstIssue) throw new GraphError(firstIssue.message);
 
     const nodes = new Map(flow.nodes.map((node): [string, FlowNode] => [node.id, node]));
     const edges = new Map(flow.edges.map((edge): [string, Edge] => [edge.id, edge]));
@@ -134,7 +134,7 @@ export class FlowGraph {
   loopBody(backEdgeId: string): ReadonlySet<string> {
     const backEdge = this.edges.get(backEdgeId);
 
-    if (backEdge === undefined) throw new GraphError(`Unknown edge id: "${backEdgeId}".`);
+    if (!backEdge) throw new GraphError(`Unknown edge id: "${backEdgeId}".`);
 
     if (!this.backEdgeIds.has(backEdgeId)) {
       throw new GraphError(`Edge "${backEdgeId}" is not a loop back-edge.`);
@@ -163,7 +163,7 @@ export class FlowGraph {
     while (stack.length > 0) {
       const nodeId = stack.pop();
 
-      if (nodeId === undefined) continue;
+      if (!nodeId) continue;
 
       for (const edge of adjacency.get(nodeId) ?? []) {
         if (this.backEdgeIds.has(edge.id)) continue;

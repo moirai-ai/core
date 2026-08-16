@@ -26,7 +26,7 @@ const UNARY_OPERATORS = new Map<string, UnaryOperator>(
 export function evaluateCondition(expression: string, context: ConditionContext): boolean {
   const source = expression.trim();
 
-  if (source === '') throw new ConditionError('Condition expression is empty.');
+  if (!source) throw new ConditionError('Condition expression is empty.');
 
   let ast: jsep.Expression;
 
@@ -64,7 +64,7 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
   if (isMember(node)) {
     const object = evaluate(node.object, context);
 
-    if (object === null || object === undefined) return undefined;
+    if (!object) return undefined;
 
     const key = memberKey(node, context);
 
@@ -74,7 +74,7 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
   if (isUnary(node)) {
     const operator = UNARY_OPERATORS.get(node.operator);
 
-    if (operator === undefined) {
+    if (!operator) {
       throw new ConditionError(
         `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
       );
@@ -90,7 +90,7 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
   if (isBinary(node)) {
     const operator = BINARY_OPERATORS.get(node.operator);
 
-    if (operator === undefined) {
+    if (!operator) {
       throw new ConditionError(
         `Operator "${node.operator}" is not allowed in condition: ${context.source}`,
       );
@@ -114,9 +114,7 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
   }
 
   if (isArray(node)) {
-    return node.elements.map((element) =>
-      element === null ? undefined : evaluate(element, context),
-    );
+    return node.elements.map((element) => (!element ? undefined : evaluate(element, context)));
   }
 
   throw new ConditionError(`Unsupported expression "${node.type}" in condition: ${context.source}`);

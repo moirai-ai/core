@@ -39,7 +39,7 @@ export function resolveAttachedTools(
   for (const toolId of toolIds) {
     const tool = registry.get(toolId);
 
-    if (tool !== undefined) {
+    if (tool) {
       if (!tool.compatibleAgents.includes(agent.id)) {
         throw new ToolAttachmentError(
           `Tool "${toolId}" is not compatible with agent "${agent.id}".`,
@@ -71,9 +71,9 @@ function toServerConfig(server: McpServerSpec): McpServerConfig {
 
   const config: McpServerConfig = { type: McpTransport.Stdio, command: server.command };
 
-  if (server.args !== undefined) config.args = server.args;
+  if (server.args) config.args = server.args;
 
-  if (server.env !== undefined) config.env = server.env;
+  if (server.env) config.env = server.env;
 
   return config;
 }

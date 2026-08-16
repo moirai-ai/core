@@ -38,7 +38,7 @@ export function resolveMoiraiDir(rootDir: string): string {
 export function resolveUserMoiraiDir(options: UserDirOptions = {}): string {
   const override = options.moiraiHome ?? process.env[MOIRAI_HOME_ENV];
 
-  if (override !== undefined && override !== '') return path.resolve(override);
+  if (override) return path.resolve(override);
 
   return path.join(options.homeDir ?? homedir(), MOIRAI_DIR);
 }

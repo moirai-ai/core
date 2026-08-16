@@ -97,7 +97,7 @@ export class FileRunStore implements RunStore {
 
   /** Write pending checkpoints until none is left, so a burst of saves costs one write. */
   async #flush(): Promise<void> {
-    while (this.#pending !== undefined) {
+    while (this.#pending) {
       const snapshot = this.#pending;
       const tempPath = path.join(this.#runDir, `${STATE_FILE}.tmp`);
 

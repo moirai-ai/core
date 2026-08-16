@@ -60,7 +60,7 @@ export function buildInvocationRequest(
   const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
-  if (agent === undefined) {
+  if (!agent) {
     throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
@@ -68,7 +68,7 @@ export function buildInvocationRequest(
   const allowedTools = [...attached.allowedTools];
   const mcpServers: Record<string, McpServerConfig> = { ...attached.mcpConfig?.mcpServers };
 
-  if (node.interaction?.clarify === true && context.clarify !== undefined) {
+  if (node.interaction?.clarify && context.clarify) {
     allowedTools.push(CLARIFY_TOOL);
     mcpServers[CLARIFY_SERVER] = {
       type: McpTransport.Stdio,
@@ -86,9 +86,9 @@ export function buildInvocationRequest(
     outputSchema: node.outputSchema,
   };
 
-  if (node.thinking !== undefined) request.thinking = node.thinking;
+  if (node.thinking) request.thinking = node.thinking;
 
-  if (node.systemPrompt !== undefined) request.systemPrompt = node.systemPrompt;
+  if (node.systemPrompt) request.systemPrompt = node.systemPrompt;
 
   if (allowedTools.length > 0) request.allowedTools = allowedTools;
 
@@ -98,9 +98,9 @@ export function buildInvocationRequest(
 
   const guards = toInvocationGuards(node.guards);
 
-  if (guards !== undefined) request.guards = guards;
+  if (guards) request.guards = guards;
 
-  if (context.addDirs !== undefined && context.addDirs.length > 0) {
+  if (context.addDirs?.length) {
     request.addDirs = [...context.addDirs];
   }
 
@@ -120,7 +120,7 @@ export function buildRouterInvocationRequest(
   const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
-  if (agent === undefined) {
+  if (!agent) {
     throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
@@ -135,9 +135,9 @@ export function buildRouterInvocationRequest(
 
   const guards = toInvocationGuards(node.guards);
 
-  if (guards !== undefined) request.guards = guards;
+  if (guards) request.guards = guards;
 
-  if (context.addDirs !== undefined && context.addDirs.length > 0) {
+  if (context.addDirs?.length) {
     request.addDirs = [...context.addDirs];
   }
 
@@ -152,18 +152,18 @@ export function buildRouterInvocationRequest(
  */
 function toSessionRequest(context: InvocationBuildContext): SessionRequest {
   const session: SessionRequest = {
-    mode: context.sessionId === undefined ? SessionMode.Fresh : SessionMode.Resume,
+    mode: !context.sessionId ? SessionMode.Fresh : SessionMode.Resume,
     persist: context.config.resume.enabled,
   };
 
-  if (context.sessionId !== undefined) session.id = context.sessionId;
+  if (context.sessionId) session.id = context.sessionId;
 
   return session;
 }
 
 /** Narrow node guards to the subset the CLI enforces per run; returns undefined when none apply. */
 function toInvocationGuards(guards?: NodeGuards): InvocationGuards | undefined {
-  if (guards === undefined) return undefined;
+  if (!guards) return undefined;
 
   const result: InvocationGuards = {};
 

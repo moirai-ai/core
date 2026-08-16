@@ -25,7 +25,7 @@ export class OutputValidator {
   #compile(schema: JsonSchema): ValidateFunction {
     const cached = this.#compiled.get(schema);
 
-    if (cached !== undefined) return cached;
+    if (cached) return cached;
 
     const validate = this.#ajv.compile(schema);
 
@@ -35,7 +35,7 @@ export class OutputValidator {
   }
 
   static #formatError(error: ErrorObject): string {
-    const path = error.instancePath === '' ? '(root)' : error.instancePath;
+    const path = error.instancePath || '(root)';
 
     return `${path} ${error.message ?? 'is invalid'}`;
   }

@@ -33,7 +33,7 @@ export const MCP_SERVER_SPEC_SCHEMA = z
     env: z.record(z.string(), z.string()).optional(),
   })
   .superRefine((server, ctx) => {
-    if (server.transport === McpTransport.Stdio && server.command === undefined) {
+    if (server.transport === McpTransport.Stdio && !server.command) {
       ctx.addIssue({
         code: 'custom',
         path: ['command'],
@@ -41,7 +41,7 @@ export const MCP_SERVER_SPEC_SCHEMA = z
       });
     }
 
-    if (server.transport === McpTransport.Http && server.url === undefined) {
+    if (server.transport === McpTransport.Http && !server.url) {
       ctx.addIssue({
         code: 'custom',
         path: ['url'],

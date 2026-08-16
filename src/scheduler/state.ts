@@ -70,9 +70,9 @@ export class RunState {
 
       if (answer !== undefined) state.#answers.set(nodeId, answer);
 
-      if (activeSessionId !== undefined) state.#activeSessions.set(nodeId, activeSessionId);
+      if (activeSessionId) state.#activeSessions.set(nodeId, activeSessionId);
 
-      if (lastSessionId !== undefined) state.#lastSessions.set(nodeId, lastSessionId);
+      if (lastSessionId) state.#lastSessions.set(nodeId, lastSessionId);
     }
 
     for (const sessionId of snapshot.sessions) state.#sessionLog.add(sessionId);
@@ -168,7 +168,7 @@ export class RunState {
   closeSession(nodeId: string): void {
     const sessionId = this.#activeSessions.get(nodeId);
 
-    if (sessionId === undefined) return;
+    if (!sessionId) return;
 
     this.#activeSessions.delete(nodeId);
     this.#lastSessions.set(nodeId, sessionId);

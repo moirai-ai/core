@@ -143,7 +143,7 @@ export class Workspace {
       [path.join(moiraiDir, GITIGNORE_FILE), STARTER_GITIGNORE],
     ] as const;
 
-    if ((await mkdir(flowsDir, { recursive: true })) === undefined) {
+    if (!(await mkdir(flowsDir, { recursive: true }))) {
       result.skipped.push(flowsDir);
     } else {
       result.created.push(flowsDir);
@@ -206,8 +206,7 @@ export class Workspace {
     const filePath = resolveFlowPath(resolveMoiraiDir(this.rootDir), flowId);
     const content = await readText(filePath);
 
-    if (content === null)
-      throw new WorkspaceError(`Flow "${flowId}" was not found at ${filePath}.`);
+    if (!content) throw new WorkspaceError(`Flow "${flowId}" was not found at ${filePath}.`);
 
     const flow = parseFlow(content, filePath);
 
@@ -232,7 +231,7 @@ export class Workspace {
     for (const fileName of await Workspace.#listDir(dir)) {
       const flowId = parseFlowId(fileName);
 
-      if (flowId === null) continue;
+      if (!flowId) continue;
 
       const filePath = path.join(dir, fileName);
       const header = await Workspace.#readFlowHeader(filePath);
@@ -324,7 +323,7 @@ export class Workspace {
       const filePath = resolveConfigPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       if (!isPlainObject(raw)) throw new ConfigError(`${filePath}: expected a mapping.`);
 
@@ -350,7 +349,7 @@ export class Workspace {
 
     const configured = await readText(path.resolve(rootDir, config.env.dotenvPath));
 
-    if (configured !== null) Object.assign(dotenv, parseDotenv(configured));
+    if (configured) Object.assign(dotenv, parseDotenv(configured));
 
     return buildEnvLookup({
       dotenv,
@@ -367,7 +366,7 @@ export class Workspace {
       const filePath = resolveAgentsPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       for (const agent of validate(AGENTS_FILE_SCHEMA, raw, filePath).agents) {
         agents.set(agent.id, agent);
@@ -397,7 +396,7 @@ export class Workspace {
       const filePath = resolveToolsPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       for (const tool of validate(TOOLS_FILE_SCHEMA, raw, filePath).tools) {
         tools.set(tool.id, Workspace.#resolveToolEnv(tool, envLookup, filePath));
@@ -415,7 +414,7 @@ export class Workspace {
   ): ToolDefinition {
     const env = tool.server.env;
 
-    if (env === undefined) return tool;
+    if (!env) return tool;
 
     const context: InterpolationContext = { envLookup, missingNames: new Set() };
     const resolved: Record<string, string> = {};

@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   const socketPath = process.env.MOIRAI_IPC;
   const nodeId = process.env.MOIRAI_NODE;
 
-  if (socketPath === undefined || nodeId === undefined) {
+  if (!socketPath || !nodeId) {
     throw new Error('moirai-ask requires the MOIRAI_IPC and MOIRAI_NODE environment variables.');
   }
 

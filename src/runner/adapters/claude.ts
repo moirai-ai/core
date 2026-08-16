@@ -54,7 +54,7 @@ export function resolveClaudeBinary(options: ResolveBinaryOptions = {}): Resolve
   };
   const override = options.binPathOverride;
 
-  if (override !== undefined && override !== null && override !== '') {
+  if (override) {
     if (!context.fileExists(override)) {
       throw new ClaudeBinaryError(`Configured claude binary was not found at: ${override}`);
     }
@@ -64,11 +64,11 @@ export function resolveClaudeBinary(options: ResolveBinaryOptions = {}): Resolve
 
   const bundlePath = resolveFromBundles(context);
 
-  if (bundlePath !== null) return { path: bundlePath, source: BinarySource.Bundle };
+  if (bundlePath) return { path: bundlePath, source: BinarySource.Bundle };
 
   const pathBinary = resolveFromPath(context);
 
-  if (pathBinary !== null) return { path: pathBinary, source: BinarySource.Path };
+  if (pathBinary) return { path: pathBinary, source: BinarySource.Path };
 
   throw new ClaudeBinaryError(
     'Could not resolve the claude binary. Set claude.binPath in .moirai/config.yaml, or ensure `claude` is on PATH.',
@@ -89,11 +89,11 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
     request.permissionMode,
   ];
 
-  if (request.model !== undefined) argv.push('--model', request.model);
+  if (request.model) argv.push('--model', request.model);
 
-  if (request.effort !== undefined) argv.push('--effort', request.effort);
+  if (request.effort) argv.push('--effort', request.effort);
 
-  if (request.systemPrompt !== undefined) {
+  if (request.systemPrompt) {
     const flag =
       request.systemPrompt.mode === SystemPromptMode.Replace
         ? '--system-prompt'
@@ -101,15 +101,15 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
     argv.push(flag, request.systemPrompt.text);
   }
 
-  if (request.allowedTools !== undefined && request.allowedTools.length > 0) {
+  if (request.allowedTools?.length) {
     argv.push('--allowedTools', request.allowedTools.join(','));
   }
 
-  if (request.mcpConfig !== undefined) {
+  if (request.mcpConfig) {
     argv.push('--mcp-config', JSON.stringify(request.mcpConfig), '--strict-mcp-config');
   }
 
-  if (request.outputSchema !== undefined) {
+  if (request.outputSchema) {
     argv.push('--json-schema', JSON.stringify(request.outputSchema));
   }
 
@@ -125,7 +125,7 @@ export function buildClaudeInvocation(request: InvocationRequest): InvocationSpe
     argv.push('--add-dir', dir);
   }
 
-  if (request.session?.mode === SessionMode.Resume && request.session.id !== undefined) {
+  if (request.session?.mode === SessionMode.Resume && request.session.id) {
     argv.push('--resume', request.session.id);
   }
 
@@ -186,7 +186,7 @@ function resolveFromBundles(context: ResolveContext): string | null {
 
 function resolveFromPath(context: ResolveContext): string | null {
   for (const dir of context.pathEnv.split(path.delimiter)) {
-    if (dir === '') continue;
+    if (!dir) continue;
 
     const candidate = path.join(dir, 'claude');
 

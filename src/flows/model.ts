@@ -186,7 +186,7 @@ export const EDGE_SCHEMA = z
     label: z.string().optional(),
   })
   .superRefine((edge, ctx) => {
-    if (edge.kind === EdgeKind.Conditional && edge.when === undefined) {
+    if (edge.kind === EdgeKind.Conditional && !edge.when) {
       ctx.addIssue({
         code: 'custom',
         path: ['when'],

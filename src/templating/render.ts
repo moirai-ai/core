@@ -27,7 +27,7 @@ export function resolveReference(reference: string, context: TemplateContext): J
   const segments = reference.split('.').map((segment) => segment.trim());
   const source = SOURCES.get(segments[0] ?? '');
 
-  if (source === undefined) return null;
+  if (!source) return null;
 
   let current = resolveSourceValue(source, context);
 
