@@ -25,6 +25,8 @@ import { mapClaudeStream } from './claude-events.js';
 interface ResolveContext {
   home: string;
   pathEnv: string;
+  pathExt: string;
+  platform: NodeJS.Platform;
   fileExists: (path: string) => boolean;
   listDir: (path: string) => string[];
 }
@@ -41,17 +43,31 @@ interface BundleLocation {
  * {@link CliAdapter} implementation beside this one.
  */
 export class ClaudeCliAdapter implements CliAdapter {
-  /** Bundle install layouts on macOS: a versioned parent, and the binary within each version. */
-  static readonly #BUNDLE_LOCATIONS: readonly BundleLocation[] = [
-    {
-      base: 'Library/Application Support/Claude/claude-code',
-      suffix: path.join('claude.app', 'Contents', 'MacOS', 'claude'),
-    },
-    {
-      base: 'Library/Application Support/Claude/claude-code-vm',
-      suffix: 'claude',
-    },
-  ];
+  /**
+   * Bundle install layouts per platform, each a versioned parent under the user's home plus the
+   * binary within a version. A platform with no verified layout resolves through `PATH` alone.
+   */
+  static readonly #BUNDLE_LOCATIONS: Readonly<
+    Partial<Record<NodeJS.Platform, readonly BundleLocation[]>>
+  > = {
+    darwin: [
+      {
+        base: 'Library/Application Support/Claude/claude-code',
+        suffix: path.posix.join('claude.app', 'Contents', 'MacOS', 'claude'),
+      },
+      {
+        base: 'Library/Application Support/Claude/claude-code-vm',
+        suffix: 'claude',
+      },
+    ],
+    // TODO: verify where the Linux install puts the bundle, then list its layout here.
+    linux: [],
+    // TODO: verify where the Windows install puts the bundle, then list its layout here.
+    win32: [],
+  };
+
+  /** Extensions a `PATH` entry may carry on Windows when `PATHEXT` says nothing. */
+  static readonly #DEFAULT_PATH_EXT = '.COM;.EXE;.BAT;.CMD';
 
   readonly id: Adapter = Adapter.ClaudeCli;
   readonly capabilities: AdapterCapabilities = ADAPTER_CAPABILITIES[Adapter.ClaudeCli];
@@ -65,6 +81,8 @@ export class ClaudeCliAdapter implements CliAdapter {
     const context: ResolveContext = {
       home: options.homeDir ?? homedir(),
       pathEnv: options.pathEnv ?? process.env.PATH ?? '',
+      pathExt: options.pathExt ?? process.env.PATHEXT ?? '',
+      platform: options.platform ?? process.platform,
       fileExists: options.fileExists ?? existsSync,
       listDir: options.listDir ?? ClaudeCliAdapter.#listDir,
     };
@@ -173,10 +191,12 @@ export class ClaudeCliAdapter implements CliAdapter {
     return yield* mapClaudeStream(nodeId, stream);
   }
 
-  /** The newest installed bundle that actually holds a binary, across the known layouts. */
+  /** The newest installed bundle that actually holds a binary, across the platform's layouts. */
   static #resolveFromBundles(context: ResolveContext): string | null {
-    for (const location of ClaudeCliAdapter.#BUNDLE_LOCATIONS) {
-      const parent = path.join(context.home, location.base);
+    const paths = ClaudeCliAdapter.#pathsOn(context.platform);
+
+    for (const location of ClaudeCliAdapter.#BUNDLE_LOCATIONS[context.platform] ?? []) {
+      const parent = paths.join(context.home, location.base);
       const versions = context
         .listDir(parent)
         .map((name) => ({ name, version: ClaudeCliAdapter.#parseVersion(name) }))
@@ -184,7 +204,7 @@ export class ClaudeCliAdapter implements CliAdapter {
         .toSorted((left, right) => ClaudeCliAdapter.#compareVersions(right.version, left.version));
 
       for (const entry of versions) {
-        const candidate = path.join(parent, entry.name, location.suffix);
+        const candidate = paths.join(parent, entry.name, location.suffix);
 
         if (context.fileExists(candidate)) return candidate;
       }
@@ -195,15 +215,35 @@ export class ClaudeCliAdapter implements CliAdapter {
 
   /** The first `claude` on `PATH` — how npm, Volta, and Homebrew installs are found. */
   static #resolveFromPath(context: ResolveContext): string | null {
-    for (const dir of context.pathEnv.split(path.delimiter)) {
+    const paths = ClaudeCliAdapter.#pathsOn(context.platform);
+    const names = ClaudeCliAdapter.#executableNames(context);
+
+    for (const dir of context.pathEnv.split(paths.delimiter)) {
       if (!dir) continue;
 
-      const candidate = path.join(dir, 'claude');
+      for (const name of names) {
+        const candidate = paths.join(dir, name);
 
-      if (context.fileExists(candidate)) return candidate;
+        if (context.fileExists(candidate)) return candidate;
+      }
     }
 
     return null;
+  }
+
+  /**
+   * The file names `claude` can have on `PATH`. On Windows the launcher is `claude.cmd` or
+   * `claude.exe`, so every `PATHEXT` extension is tried before the extensionless name.
+   */
+  static #executableNames(context: ResolveContext): string[] {
+    if (context.platform !== 'win32') return ['claude'];
+
+    const extensions = (context.pathExt || ClaudeCliAdapter.#DEFAULT_PATH_EXT)
+      .split(';')
+      .filter(Boolean)
+      .map((extension) => extension.toLowerCase());
+
+    return [...extensions.map((extension) => `claude${extension}`), 'claude'];
   }
 
   /** A bundle directory's version as comparable numbers, or null when it does not name one. */
@@ -225,6 +265,14 @@ export class ClaudeCliAdapter implements CliAdapter {
     }
 
     return 0;
+  }
+
+  /**
+   * Path handling for the platform being resolved for, rather than the one we run on: the
+   * separator and the `PATH` delimiter differ, and the platform is injectable.
+   */
+  static #pathsOn(platform: NodeJS.Platform): path.PlatformPath {
+    return platform === 'win32' ? path.win32 : path.posix;
   }
 
   /** A directory listing that treats an unreadable directory as an empty one. */

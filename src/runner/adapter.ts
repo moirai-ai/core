@@ -15,6 +15,10 @@ export interface ResolveBinaryOptions {
   binPathOverride?: string | null;
   homeDir?: string;
   pathEnv?: string;
+  /** Windows executable extensions to try on `PATH`; defaults to `PATHEXT`. */
+  pathExt?: string;
+  /** The platform whose install layouts to look through; defaults to the running one. */
+  platform?: NodeJS.Platform;
   fileExists?: (path: string) => boolean;
   listDir?: (path: string) => string[];
 }
