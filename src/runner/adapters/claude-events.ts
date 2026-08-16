@@ -5,6 +5,8 @@ import { type RunSummary } from '../adapter.js';
 
 type ToolNames = Map<string, string>;
 
+type ResultLine = z.infer<typeof RESULT_LINE>;
+
 // These schemas parse EXTERNAL `claude` output, so they are deliberately tolerant
 // (`z.object` strips unknown keys) rather than strict.
 
@@ -140,11 +142,7 @@ function* mapUserBlocks(
   }
 }
 
-function* mapResult(
-  nodeId: string,
-  data: z.infer<typeof RESULT_LINE>,
-  summary: RunSummary,
-): Generator<MoiraiEvent> {
+function* mapResult(nodeId: string, data: ResultLine, summary: RunSummary): Generator<MoiraiEvent> {
   summary.isError = data.is_error === true || data.subtype !== 'success';
   summary.output = data.structured_output ?? data.result ?? null;
   summary.usd = data.total_cost_usd;

@@ -46,6 +46,8 @@ import {
 import { findRegistryIssues } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
+type FlowHeader = z.infer<typeof FLOW_HEADER_SCHEMA>;
+
 /** Where to read a workspace from; the defaults read the real home and process environment. */
 export interface LoadWorkspaceOptions extends UserDirOptions {
   processEnv?: Record<string, string | undefined>;
@@ -503,9 +505,7 @@ export class Workspace {
   }
 
   /** The listable part of a flow file, or null when the file does not read as a flow. */
-  static async #readFlowHeader(
-    filePath: string,
-  ): Promise<z.infer<typeof FLOW_HEADER_SCHEMA> | null> {
+  static async #readFlowHeader(filePath: string): Promise<FlowHeader | null> {
     try {
       const parsed = FLOW_HEADER_SCHEMA.safeParse(await readYaml(filePath));
 

@@ -11,6 +11,8 @@ import {
 import { type JsonValue } from '../runs/model.js';
 import { noop } from '../utils/noop.js';
 
+type AskMessage = z.infer<typeof ASK_MESSAGE_SCHEMA>;
+
 /** One `ask_user` line from the `moirai-ask` bridge; tolerant of unknown fields. */
 const ASK_MESSAGE_SCHEMA = z.object({
   nodeId: z.string(),
@@ -115,7 +117,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
     for (const resolve of wakeups) resolve();
   }
 
-  static #parseAsk(line: string): z.infer<typeof ASK_MESSAGE_SCHEMA> | null {
+  static #parseAsk(line: string): AskMessage | null {
     let json: unknown;
 
     try {
