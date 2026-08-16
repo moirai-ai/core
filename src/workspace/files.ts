@@ -22,7 +22,16 @@ export async function readYaml(filePath: string): Promise<unknown> {
 
 /** Structural rather than `instanceof`: a filesystem error may come from another realm. */
 export function isMissingFile(error: unknown): boolean {
-  return isPlainObject(error) && String(error.code) === 'ENOENT';
+  return hasErrorCode(error, 'ENOENT');
+}
+
+/** Whether a write refused because the file was already there. */
+export function isExistingFile(error: unknown): boolean {
+  return hasErrorCode(error, 'EEXIST');
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return isPlainObject(error) && String(error.code) === code;
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {

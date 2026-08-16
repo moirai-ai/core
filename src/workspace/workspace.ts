@@ -1,4 +1,4 @@
-import { readdir } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { z } from 'zod';
@@ -24,7 +24,7 @@ import { parseFlow } from '../flows/parse.js';
 import { TOOLS_FILE_SCHEMA, type ToolDefinition } from '../tools/model.js';
 import { FlowGraph } from '../scheduler/graph.js';
 import { validate } from '../utils/validation.js';
-import { isMissingFile, isPlainObject, readText, readYaml } from './files.js';
+import { isExistingFile, isMissingFile, isPlainObject, readText, readYaml } from './files.js';
 import {
   agentsPathOf,
   configPathOf,
@@ -40,6 +40,10 @@ import { registryIssuesOf } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
 const DOTENV_FILE = '.env';
+const GITIGNORE_FILE = '.gitignore';
+
+/** Run history and local secrets are per-machine; the rest of `.moirai/` is meant to be committed. */
+const STARTER_GITIGNORE = `.env\nhistory/\n`;
 
 /** Just enough of a flow file to list it, so a broken graph still shows up in a picker. */
 const FLOW_HEADER_SCHEMA = z.object({
@@ -51,6 +55,13 @@ const FLOW_HEADER_SCHEMA = z.object({
 /** Where to read a workspace from; the defaults read the real home and process environment. */
 export interface LoadWorkspaceOptions extends UserDirOptions {
   processEnv?: Record<string, string | undefined>;
+}
+
+/** What setting a workspace up wrote, and what it found already in place. */
+export interface InitResult {
+  moiraiDir: string;
+  created: string[];
+  skipped: string[];
 }
 
 /** A flow as a list shows it: what it is called and where it lives, without its graph. */
@@ -88,6 +99,38 @@ export class Workspace {
     this.config = config;
     this.agents = agents;
     this.tools = tools;
+  }
+
+  /**
+   * Set a repository up as a workspace: a `.moirai` directory with a starter config, a place for
+   * flows, and a `.gitignore` for what must not be committed. Nothing is overwritten — an existing
+   * file is reported as skipped — so this is safe to run on a workspace that is already set up, and
+   * running it after a partial setup fills in only what is missing.
+   */
+  static async init(rootDir: string): Promise<InitResult> {
+    const moiraiDir = moiraiDirOf(rootDir);
+    const flowsDir = flowsDirOf(moiraiDir);
+    const result: InitResult = { moiraiDir, created: [], skipped: [] };
+    const files = [
+      [configPathOf(moiraiDir), Workspace.#starterConfig()],
+      [path.join(moiraiDir, GITIGNORE_FILE), STARTER_GITIGNORE],
+    ] as const;
+
+    if ((await mkdir(flowsDir, { recursive: true })) === undefined) {
+      result.skipped.push(flowsDir);
+    } else {
+      result.created.push(flowsDir);
+    }
+
+    for (const [filePath, content] of files) {
+      if (await Workspace.#writeNew(filePath, content)) {
+        result.created.push(filePath);
+      } else {
+        result.skipped.push(filePath);
+      }
+    }
+
+    return result;
   }
 
   /** Read the workspace rooted at `rootDir`, layering its settings as described above. */
@@ -299,6 +342,49 @@ export class Workspace {
     }
 
     return target;
+  }
+
+  /** Write a file only if it is not there yet; returns whether it was written. */
+  static async #writeNew(filePath: string, content: string): Promise<boolean> {
+    try {
+      await writeFile(filePath, content, { flag: 'wx' });
+
+      return true;
+    } catch (error) {
+      if (isExistingFile(error)) return false;
+
+      throw error;
+    }
+  }
+
+  /** A config that states the defaults the engine already applies, and comments the rest. */
+  static #starterConfig(): string {
+    const defaults = CONFIG_SCHEMA.parse({ version: 1 }).defaults;
+
+    return [
+      '# Moirai workspace settings.',
+      '# Machine-wide defaults live in ~/.moirai/config.yaml; what is set here overrides them,',
+      '# key by key, for this repository only.',
+      'version: 1',
+      '',
+      'defaults:',
+      `  agent: ${defaults.agent}`,
+      `  model: ${defaults.model}`,
+      `  effort: ${defaults.effort}`,
+      '',
+      '# claude:',
+      '#   binPath: null # explicit path to the claude binary; autodetected when unset',
+      '#   permissionMode: default',
+      '',
+      '# budgets:',
+      '#   perNodeUsd: null',
+      '#   perRunUsd: null',
+      '',
+      '# vars: # usable in prompts as {{ vars.NAME }} and in edge conditions as vars.NAME',
+      '#   targetBranch: main',
+      '#   dbUrl: ${env:DATABASE_URL} # read from .moirai/.env or the environment',
+      '',
+    ].join('\n');
   }
 
   static async #listDir(dir: string): Promise<string[]> {
