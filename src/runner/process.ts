@@ -3,18 +3,6 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { MoiraiError } from '../error.js';
 import { parseNdjson } from './ndjson.js';
 
-/** Thrown when an adapter process exits with a non-zero code. */
-export class ProcessError extends MoiraiError {
-  readonly code: number | null;
-  readonly stderr: string;
-
-  constructor(message: string, code: number | null, stderr: string) {
-    super(message);
-    this.code = code;
-    this.stderr = stderr;
-  }
-}
-
 /** A process to spawn: the resolved binary, its arguments, extra env, and stdin. */
 export interface SpawnRequest {
   command: string;
@@ -38,6 +26,18 @@ export type Spawner = (request: SpawnRequest) => SpawnedProcess;
 export interface RunProcessOptions {
   spawn?: Spawner;
   signal?: AbortSignal;
+}
+
+/** Thrown when an adapter process exits with a non-zero code. */
+export class ProcessError extends MoiraiError {
+  readonly code: number | null;
+  readonly stderr: string;
+
+  constructor(message: string, code: number | null, stderr: string) {
+    super(message);
+    this.code = code;
+    this.stderr = stderr;
+  }
 }
 
 /**

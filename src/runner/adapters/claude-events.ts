@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { EventType, JSON_VALUE_SCHEMA, type MoiraiEvent, type Usage } from '../../runs/model.js';
 import { type RunSummary } from '../adapter.js';
 
+type ToolNames = Map<string, string>;
+
 // These schemas parse EXTERNAL `claude` output, so they are deliberately tolerant
 // (`z.object` strips unknown keys) rather than strict.
 
@@ -45,8 +47,6 @@ const INIT_LINE = z.object({
   subtype: z.literal('init'),
   session_id: z.string().optional(),
 });
-
-type ToolNames = Map<string, string>;
 
 /**
  * Map the NDJSON output of one `claude` invocation into node-scoped {@link MoiraiEvent}s,

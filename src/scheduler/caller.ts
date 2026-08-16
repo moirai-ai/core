@@ -17,9 +17,6 @@ import {
   type ToolDefinition,
 } from '../tools/index.js';
 
-/** Thrown when a node cannot be turned into a runnable invocation (e.g. its agent is undefined). */
-export class InvocationError extends MoiraiError {}
-
 /** How to launch the `moirai-ask` MCP bridge for a node with `interaction.clarify`. */
 export interface ClarifyLaunch {
   /** The unix socket the bridge server (`moirai-ask`) connects back to, via `MOIRAI_IPC`. */
@@ -27,10 +24,6 @@ export interface ClarifyLaunch {
   command: string;
   args: readonly string[];
 }
-
-/** The MCP server name and tool the clarify bridge exposes. */
-const CLARIFY_SERVER = 'moirai';
-const CLARIFY_TOOL = `mcp__${CLARIFY_SERVER}__ask_user`;
 
 /** Everything the caller needs to turn a node into an invocation: registries, config, run-state. */
 export interface InvocationBuildContext {
@@ -46,6 +39,13 @@ export interface InvocationBuildContext {
   /** When set, `interaction.clarify` nodes get the `moirai-ask` bridge injected. */
   clarify?: ClarifyLaunch;
 }
+
+/** Thrown when a node cannot be turned into a runnable invocation (e.g. its agent is undefined). */
+export class InvocationError extends MoiraiError {}
+
+/** The MCP server name and tool the clarify bridge exposes. */
+const CLARIFY_SERVER = 'moirai';
+const CLARIFY_TOOL = `mcp__${CLARIFY_SERVER}__ask_user`;
 
 /**
  * Assemble the {@link InvocationRequest} for an agent node: template its prompt against run-state,

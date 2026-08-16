@@ -1,3 +1,12 @@
+/** Run-state made available to an edge condition expression. */
+export interface ConditionContext {
+  outputs: Record<string, unknown>;
+  input?: unknown;
+  answers?: Record<string, unknown>;
+  vars?: Record<string, unknown>;
+  iteration?: number;
+}
+
 /** Binary operators permitted in an edge condition expression. */
 export enum BinaryOperator {
   StrictEqual = '===',
@@ -22,13 +31,4 @@ export enum UnaryOperator {
   Not = '!',
   Negate = '-',
   UnaryPlus = '+',
-}
-
-/** Run-state made available to an edge condition expression. */
-export interface ConditionContext {
-  outputs: Record<string, unknown>;
-  input?: unknown;
-  answers?: Record<string, unknown>;
-  vars?: Record<string, unknown>;
-  iteration?: number;
 }

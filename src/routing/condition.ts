@@ -3,6 +3,12 @@ import jsep from 'jsep';
 import { BinaryOperator, type ConditionContext, UnaryOperator } from './model.js';
 import { ConditionError } from './errors.js';
 
+/** State threaded through evaluation: the resolved scope and the source expression. */
+interface EvaluationContext {
+  scope: Record<string, unknown>;
+  source: string;
+}
+
 const BINARY_OPERATORS = new Map<string, BinaryOperator>(
   Object.values(BinaryOperator).map((operator): [string, BinaryOperator] => [operator, operator]),
 );
@@ -10,12 +16,6 @@ const BINARY_OPERATORS = new Map<string, BinaryOperator>(
 const UNARY_OPERATORS = new Map<string, UnaryOperator>(
   Object.values(UnaryOperator).map((operator): [string, UnaryOperator] => [operator, operator]),
 );
-
-/** State threaded through evaluation: the resolved scope and the source expression. */
-interface EvaluationContext {
-  scope: Record<string, unknown>;
-  source: string;
-}
 
 /**
  * Evaluate a sandboxed edge condition against run-state and coerce the result to

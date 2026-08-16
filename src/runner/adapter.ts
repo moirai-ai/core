@@ -3,13 +3,6 @@ import { type JsonSchema, type SystemPrompt } from '../flows/model.js';
 import { type JsonValue, type MoiraiEvent, type Usage } from '../runs/model.js';
 import { type Spawner } from './process.js';
 
-/** How a resolved binary was located. */
-export enum BinarySource {
-  Override = 'override',
-  Bundle = 'bundle',
-  Path = 'path',
-}
-
 /** A resolved CLI executable and how it was found. */
 export interface ResolvedBinary {
   path: string;
@@ -31,12 +24,6 @@ export interface AdapterCapabilities {
   readonly models: Readonly<Record<string, string>>;
   readonly efforts: Readonly<Record<string, string>>;
   readonly permissionModes: Readonly<Record<string, string>>;
-}
-
-/** Whether an invocation starts a fresh adapter session or continues an earlier one. */
-export enum SessionMode {
-  Fresh = 'fresh',
-  Resume = 'resume',
 }
 
 /** Which session the invocation runs in, and whether the CLI may keep it. */
@@ -81,12 +68,6 @@ export interface InvocationSpec {
   stdin?: string;
 }
 
-/**
- * Drives one CLI tool. Claude is the first and only implementation for now; new CLIs are
- * added by implementing this contract and registering it. The engine routes a node to its
- * agent's adapter, which resolves the binary and (later) builds the invocation and parses
- * streamed output into events.
- */
 /** The outcome of one adapter run, produced when the event stream ends. */
 export interface RunSummary {
   sessionId?: string;
@@ -103,6 +84,12 @@ export interface RunOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * Drives one CLI tool. Claude is the first and only implementation for now; new CLIs are
+ * added by implementing this contract and registering it. The engine routes a node to its
+ * agent's adapter, which resolves the binary, builds the invocation, and parses streamed
+ * output into events.
+ */
 export interface CliAdapter {
   readonly id: Adapter;
   readonly capabilities: AdapterCapabilities;
@@ -114,4 +101,17 @@ export interface CliAdapter {
     request: InvocationRequest,
     options?: RunOptions,
   ): AsyncGenerator<MoiraiEvent, RunSummary>;
+}
+
+/** How a resolved binary was located. */
+export enum BinarySource {
+  Override = 'override',
+  Bundle = 'bundle',
+  Path = 'path',
+}
+
+/** Whether an invocation starts a fresh adapter session or continues an earlier one. */
+export enum SessionMode {
+  Fresh = 'fresh',
+  Resume = 'resume',
 }

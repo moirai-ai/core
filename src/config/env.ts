@@ -11,6 +11,12 @@ export interface EnvResolutionOptions {
   precedence?: EnvSource[];
 }
 
+/** State threaded through interpolation: the lookup and the collected missing names. */
+export interface InterpolationContext {
+  envLookup: Record<string, string>;
+  missingNames: Set<string>;
+}
+
 const DEFAULT_PRECEDENCE: EnvSource[] = [EnvSource.Dotenv, EnvSource.Process];
 
 const INTERPOLATION_PATTERN = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/gu;
@@ -61,12 +67,6 @@ export function buildEnvLookup(options: EnvResolutionOptions = {}): Record<strin
   }
 
   return envLookup;
-}
-
-/** State threaded through interpolation: the lookup and the collected missing names. */
-export interface InterpolationContext {
-  envLookup: Record<string, string>;
-  missingNames: Set<string>;
 }
 
 /**

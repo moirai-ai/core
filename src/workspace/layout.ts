@@ -3,6 +3,14 @@ import path from 'node:path';
 
 import { WorkspaceError } from './workspace-error.js';
 
+/** Where to look for the user-level directory; the defaults read the real environment. */
+export interface UserDirOptions {
+  /** Overrides the user-level directory outright; defaults to `MOIRAI_HOME`. */
+  moiraiHome?: string;
+  /** The user's home directory; defaults to the running user's. */
+  homeDir?: string;
+}
+
 /** The directory Moirai keeps its files in, both in a repository and in the user's home. */
 export const MOIRAI_DIR = '.moirai';
 
@@ -17,14 +25,6 @@ const FLOW_EXTENSION = '.yaml';
 
 /** Flow ids name a file, so they are kept to characters that cannot walk out of the flows dir. */
 const FLOW_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
-
-/** Where to look for the user-level directory; the defaults read the real environment. */
-export interface UserDirOptions {
-  /** Overrides the user-level directory outright; defaults to `MOIRAI_HOME`. */
-  moiraiHome?: string;
-  /** The user's home directory; defaults to the running user's. */
-  homeDir?: string;
-}
 
 /** The `.moirai` directory of a workspace, given the root of the repository it belongs to. */
 export function moiraiDirOf(rootDir: string): string {

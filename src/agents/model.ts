@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+export type AgentDefinition = z.infer<typeof AGENT_DEFINITION_SCHEMA>;
+
+export type AgentsFile = z.infer<typeof AGENTS_FILE_SCHEMA>;
+
 /** Reasoning effort level, mapped to the `claude --effort` flag. */
 export enum Effort {
   Low = 'low',
@@ -73,11 +77,9 @@ export const AGENT_DEFINITION_SCHEMA = z.strictObject({
   /** Built-in tools this agent can expose to a node. */
   builtinTools: z.array(z.string()).default([]),
 });
-export type AgentDefinition = z.infer<typeof AGENT_DEFINITION_SCHEMA>;
 
 /** The parsed `.moirai/agents.yaml` file. */
 export const AGENTS_FILE_SCHEMA = z.strictObject({
   version: z.literal(1),
   agents: z.array(AGENT_DEFINITION_SCHEMA),
 });
-export type AgentsFile = z.infer<typeof AGENTS_FILE_SCHEMA>;

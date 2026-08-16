@@ -3,6 +3,14 @@ import { z } from 'zod';
 import { VAR_VALUE_SCHEMA } from '../config/model.js';
 import { EdgeSignal, JSON_VALUE_SCHEMA, NodeState } from '../runs/model.js';
 
+export type NodeSnapshot = z.infer<typeof NODE_SNAPSHOT_SCHEMA>;
+
+export type PauseSnapshot = z.infer<typeof PAUSE_SNAPSHOT_SCHEMA>;
+
+export type SnapshotTotals = z.infer<typeof SNAPSHOT_TOTALS_SCHEMA>;
+
+export type RunSnapshot = z.infer<typeof RUN_SNAPSHOT_SCHEMA>;
+
 /** The layout version of a checkpoint; a snapshot written by another version is not resumable. */
 export const SNAPSHOT_VERSION = 1;
 
@@ -17,14 +25,12 @@ export const NODE_SNAPSHOT_SCHEMA = z.strictObject({
   /** The session of the node's last finished run, which `session: resume` continues. */
   lastSessionId: z.string().optional(),
 });
-export type NodeSnapshot = z.infer<typeof NODE_SNAPSHOT_SCHEMA>;
 
 /** A pause that was in force when the checkpoint was written; no node means the whole run. */
 export const PAUSE_SNAPSHOT_SCHEMA = z.strictObject({
   nodeId: z.string().optional(),
   reason: z.string(),
 });
-export type PauseSnapshot = z.infer<typeof PAUSE_SNAPSHOT_SCHEMA>;
 
 /** What a run has spent so far, carried across a resume. */
 export const SNAPSHOT_TOTALS_SCHEMA = z.strictObject({
@@ -32,7 +38,6 @@ export const SNAPSHOT_TOTALS_SCHEMA = z.strictObject({
   ms: z.number(),
   nodes: z.number().int().nonnegative(),
 });
-export type SnapshotTotals = z.infer<typeof SNAPSHOT_TOTALS_SCHEMA>;
 
 /**
  * A run checkpointed mid-flight — everything needed to pick it up where it stopped. Beyond the
@@ -51,4 +56,3 @@ export const RUN_SNAPSHOT_SCHEMA = z.strictObject({
   sessions: z.array(z.string()),
   totals: SNAPSHOT_TOTALS_SCHEMA,
 });
-export type RunSnapshot = z.infer<typeof RUN_SNAPSHOT_SCHEMA>;

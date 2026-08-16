@@ -46,19 +46,6 @@ import {
 import { registryIssuesOf } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
-const DOTENV_FILE = '.env';
-const GITIGNORE_FILE = '.gitignore';
-
-/** Run history and local secrets are per-machine; the rest of `.moirai/` is meant to be committed. */
-const STARTER_GITIGNORE = `.env\nhistory/\n`;
-
-/** Just enough of a flow file to list it, so a broken graph still shows up in a picker. */
-const FLOW_HEADER_SCHEMA = z.object({
-  id: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-});
-
 /** Where to read a workspace from; the defaults read the real home and process environment. */
 export interface LoadWorkspaceOptions extends UserDirOptions {
   processEnv?: Record<string, string | undefined>;
@@ -98,6 +85,19 @@ export interface FlowSummary {
   description?: string;
   path: string;
 }
+
+const DOTENV_FILE = '.env';
+const GITIGNORE_FILE = '.gitignore';
+
+/** Run history and local secrets are per-machine; the rest of `.moirai/` is meant to be committed. */
+const STARTER_GITIGNORE = `.env\nhistory/\n`;
+
+/** Just enough of a flow file to list it, so a broken graph still shows up in a picker. */
+const FLOW_HEADER_SCHEMA = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+});
 
 /**
  * A repository set up for Moirai: where it is, how it is configured, and what its flows may draw

@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+export type McpServerSpec = z.infer<typeof MCP_SERVER_SPEC_SCHEMA>;
+
+export type ToolDefinition = z.infer<typeof TOOL_DEFINITION_SCHEMA>;
+
+export type ToolsFile = z.infer<typeof TOOLS_FILE_SCHEMA>;
+
 /** Transport used by an MCP tool server. */
 export enum McpTransport {
   Stdio = 'stdio',
@@ -43,7 +49,6 @@ export const MCP_SERVER_SPEC_SCHEMA = z
       });
     }
   });
-export type McpServerSpec = z.infer<typeof MCP_SERVER_SPEC_SCHEMA>;
 
 /** A single tool definition from `.moirai/tools.yaml`. */
 export const TOOL_DEFINITION_SCHEMA = z.strictObject({
@@ -54,11 +59,9 @@ export const TOOL_DEFINITION_SCHEMA = z.strictObject({
   compatibleAgents: z.array(z.string()),
   server: MCP_SERVER_SPEC_SCHEMA,
 });
-export type ToolDefinition = z.infer<typeof TOOL_DEFINITION_SCHEMA>;
 
 /** The parsed `.moirai/tools.yaml` file. */
 export const TOOLS_FILE_SCHEMA = z.strictObject({
   version: z.literal(1),
   tools: z.array(TOOL_DEFINITION_SCHEMA),
 });
-export type ToolsFile = z.infer<typeof TOOLS_FILE_SCHEMA>;

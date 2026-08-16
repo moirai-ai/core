@@ -82,6 +82,15 @@ export interface RunResult {
 type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
 type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
 
+/** A resolved wait in the scheduler's race, tagged so the loop can attribute and dispatch it. */
+type LoopSignal =
+  | { kind: SignalKind.Node; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
+  | { kind: SignalKind.Approval; nodeId: string; decision: ApprovalDecision }
+  | { kind: SignalKind.Question; pending: PendingQuestion | null }
+  | { kind: SignalKind.Answer; nodeId: string; pending: PendingQuestion; value: JsonValue }
+  | { kind: SignalKind.Pause; pending: PendingPause | null }
+  | { kind: SignalKind.Resume; pause: PendingPause; reason: string };
+
 /** Discriminates the waits merged into the scheduler's race. */
 enum SignalKind {
   Node = 'node',
@@ -91,15 +100,6 @@ enum SignalKind {
   Pause = 'pause',
   Resume = 'resume',
 }
-
-/** A resolved wait in the scheduler's race, tagged so the loop can attribute and dispatch it. */
-type LoopSignal =
-  | { kind: SignalKind.Node; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
-  | { kind: SignalKind.Approval; nodeId: string; decision: ApprovalDecision }
-  | { kind: SignalKind.Question; pending: PendingQuestion | null }
-  | { kind: SignalKind.Answer; nodeId: string; pending: PendingQuestion; value: JsonValue }
-  | { kind: SignalKind.Pause; pending: PendingPause | null }
-  | { kind: SignalKind.Resume; pause: PendingPause; reason: string };
 
 /**
  * Executes one flow. Entry nodes start immediately; each node's forward incoming edges form a
