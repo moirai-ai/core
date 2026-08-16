@@ -10,28 +10,37 @@ type ResultLine = z.infer<typeof RESULT_LINE>;
 // These schemas parse EXTERNAL `claude` output, so they are deliberately tolerant
 // (`z.object` strips unknown keys) rather than strict.
 
+// The content blocks a message carries.
+
 const TEXT_BLOCK = z.object({ type: z.literal('text'), text: z.string() });
+
 const THINKING_BLOCK = z.object({ type: z.literal('thinking'), thinking: z.string() });
+
 const TOOL_USE_BLOCK = z.object({
   type: z.literal('tool_use'),
   id: z.string(),
   name: z.string(),
   input: JSON_VALUE_SCHEMA.optional(),
 });
+
 const TOOL_RESULT_BLOCK = z.object({
   type: z.literal('tool_result'),
   tool_use_id: z.string(),
   content: JSON_VALUE_SCHEMA.optional(),
 });
 
+// The stream-json lines an invocation writes.
+
 const ASSISTANT_LINE = z.object({
   type: z.literal('assistant'),
   message: z.object({ content: z.array(z.unknown()).default([]) }),
 });
+
 const USER_LINE = z.object({
   type: z.literal('user'),
   message: z.object({ content: z.array(z.unknown()).default([]) }),
 });
+
 const RESULT_LINE = z.object({
   type: z.literal('result'),
   subtype: z.string(),
@@ -44,6 +53,7 @@ const RESULT_LINE = z.object({
   session_id: z.string().optional(),
   is_error: z.boolean().optional(),
 });
+
 const INIT_LINE = z.object({
   type: z.literal('system'),
   subtype: z.literal('init'),
