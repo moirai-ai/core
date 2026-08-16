@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { resolveClaudeBinary } from '../../../src/runner/adapters/claude.js';
+import { claudeAdapter } from '../../../src/runner/adapters/claude.js';
 import { ClaudeBinaryError } from '../../../src/runner/errors.js';
 
 const HOME = '/home/tester';
@@ -19,7 +19,7 @@ function listDirFrom(entries: Record<string, string[]>): (path: string) => strin
 
 describe('resolveClaudeBinary', () => {
   it('uses an explicit override when the file exists', () => {
-    const result = resolveClaudeBinary({
+    const result = claudeAdapter.resolveBinary({
       binPathOverride: '/opt/claude',
       fileExists: fileExistsFrom(['/opt/claude']),
     });
@@ -29,7 +29,7 @@ describe('resolveClaudeBinary', () => {
 
   it('throws when the override does not exist', () => {
     expect(() =>
-      resolveClaudeBinary({
+      claudeAdapter.resolveBinary({
         binPathOverride: '/opt/claude',
         fileExists: fileExistsFrom([]),
       }),
@@ -39,7 +39,7 @@ describe('resolveClaudeBinary', () => {
   it('picks the newest bundle by numeric version, not lexical order', () => {
     const newest = join(CODE_DIR, '2.1.219', BUNDLE_SUFFIX);
 
-    const result = resolveClaudeBinary({
+    const result = claudeAdapter.resolveBinary({
       homeDir: HOME,
       pathEnv: '',
       listDir: listDirFrom({ [CODE_DIR]: ['2.1.9', '2.1.219', 'not-a-version'] }),
@@ -52,7 +52,7 @@ describe('resolveClaudeBinary', () => {
   it('falls back to the claude-code-vm layout', () => {
     const vmBinary = join(VM_DIR, '1.0.0', 'claude');
 
-    const result = resolveClaudeBinary({
+    const result = claudeAdapter.resolveBinary({
       homeDir: HOME,
       pathEnv: '',
       listDir: listDirFrom({ [CODE_DIR]: [], [VM_DIR]: ['1.0.0'] }),
@@ -65,7 +65,7 @@ describe('resolveClaudeBinary', () => {
   it('falls back to a claude binary on PATH', () => {
     const onPath = join('/usr/local/bin', 'claude');
 
-    const result = resolveClaudeBinary({
+    const result = claudeAdapter.resolveBinary({
       homeDir: HOME,
       pathEnv: ['/usr/bin', '/usr/local/bin'].join(':'),
       listDir: listDirFrom({}),
@@ -77,7 +77,7 @@ describe('resolveClaudeBinary', () => {
 
   it('throws when nothing can be resolved', () => {
     expect(() =>
-      resolveClaudeBinary({
+      claudeAdapter.resolveBinary({
         homeDir: HOME,
         pathEnv: '/usr/bin',
         listDir: listDirFrom({}),

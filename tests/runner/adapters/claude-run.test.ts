@@ -1,6 +1,6 @@
 import { PermissionMode } from '../../../src/agents/model.js';
 import { type RunSummary } from '../../../src/runner/adapter.js';
-import { runClaude } from '../../../src/runner/adapters/claude.js';
+import { claudeAdapter } from '../../../src/runner/adapters/claude.js';
 import { type Spawner } from '../../../src/runner/process.js';
 import { EventType, type MoiraiEvent } from '../../../src/runs/model.js';
 
@@ -18,7 +18,7 @@ function fakeSpawner(stdout: string): Spawner {
 }
 
 async function run(spawn: Spawner): Promise<{ events: MoiraiEvent[]; summary: RunSummary }> {
-  const generator = runClaude(
+  const generator = claudeAdapter.run(
     'n1',
     { prompt: 'hi', permissionMode: PermissionMode.Default },
     { resolve: { binPathOverride: '/opt/claude', fileExists: () => true }, spawn },
