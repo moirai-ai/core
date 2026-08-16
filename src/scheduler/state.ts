@@ -87,7 +87,7 @@ export class RunState {
     for (const [nodeId, state] of this.#states) {
       nodes[nodeId] = {
         state,
-        iteration: this.iterationOf(nodeId),
+        iteration: this.getIteration(nodeId),
         output: this.#outputs.get(nodeId),
         answer: this.#answers.get(nodeId),
         activeSessionId: this.#activeSessions.get(nodeId),
@@ -98,7 +98,7 @@ export class RunState {
     return { vars: this.vars, input: this.input, nodes, sessions: [...this.#sessionLog] };
   }
 
-  stateOf(nodeId: string): NodeState {
+  getState(nodeId: string): NodeState {
     return this.#states.get(nodeId) ?? NodeState.Pending;
   }
 
@@ -117,24 +117,24 @@ export class RunState {
       type: EventType.NodeStateChanged,
       nodeId,
       state,
-      iteration: this.iterationOf(nodeId),
+      iteration: this.getIteration(nodeId),
     };
   }
 
-  iterationOf(nodeId: string): number {
+  getIteration(nodeId: string): number {
     return this.#iterations.get(nodeId) ?? 0;
   }
 
   /** Advance a node into its next iteration and return the new count (1 on the first entry). */
   enterIteration(nodeId: string): number {
-    const next = this.iterationOf(nodeId) + 1;
+    const next = this.getIteration(nodeId) + 1;
 
     this.#iterations.set(nodeId, next);
 
     return next;
   }
 
-  outputOf(nodeId: string): JsonValue | undefined {
+  getOutput(nodeId: string): JsonValue | undefined {
     return this.#outputs.get(nodeId);
   }
 
@@ -147,7 +147,7 @@ export class RunState {
   }
 
   /** The session a node is running in right now — what re-entering an unfinished node resumes. */
-  activeSessionOf(nodeId: string): string | undefined {
+  getActiveSession(nodeId: string): string | undefined {
     return this.#activeSessions.get(nodeId);
   }
 
@@ -157,7 +157,7 @@ export class RunState {
   }
 
   /** The session of a node's last finished run — what an explicit `session: resume` continues. */
-  lastSessionOf(nodeId: string): string | undefined {
+  getLastSession(nodeId: string): string | undefined {
     return this.#lastSessions.get(nodeId);
   }
 
@@ -191,7 +191,7 @@ export class RunState {
       answers: Object.fromEntries(this.#answers),
       vars: this.vars,
       input: this.input,
-      iteration: this.iterationOf(nodeId),
+      iteration: this.getIteration(nodeId),
     };
   }
 }

@@ -468,7 +468,7 @@ export class Scheduler {
    */
   *#pickUpCheckpoint(): Generator<MoiraiEvent> {
     for (const [nodeId, node] of this.#graph.nodes) {
-      const state = this.#state.stateOf(nodeId);
+      const state = this.#state.getState(nodeId);
 
       if (
         state === NodeState.Running ||
@@ -480,7 +480,7 @@ export class Scheduler {
       }
 
       if (state === NodeState.AwaitingApproval) {
-        const output = this.#state.outputOf(nodeId) ?? null;
+        const output = this.#state.getOutput(nodeId) ?? null;
 
         yield* this.#requestApproval(nodeId, node, { ok: true, output, usd: 0 });
         continue;
@@ -713,7 +713,7 @@ export class Scheduler {
   *#maybeBeginForward(nodeId: string): Generator<MoiraiEvent> {
     if (this.#halted()) return;
 
-    if (this.#state.stateOf(nodeId) !== NodeState.Pending) return;
+    if (this.#state.getState(nodeId) !== NodeState.Pending) return;
 
     const incoming = this.#graph.forwardIncoming(nodeId);
 
@@ -750,7 +750,7 @@ export class Scheduler {
 
     const maxIterations = node.guards?.maxIterations ?? this.#context.flow.settings.maxIterations;
 
-    if (this.#state.iterationOf(headerId) >= maxIterations) {
+    if (this.#state.getIteration(headerId) >= maxIterations) {
       yield {
         type: EventType.Error,
         nodeId: headerId,
@@ -853,13 +853,13 @@ export class Scheduler {
    * case, and every iteration of a loop — continues nothing.
    */
   #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
-    const active = this.#state.activeSessionOf(node.id);
+    const active = this.#state.getActiveSession(node.id);
 
     if (active !== undefined) return active;
 
     if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
 
-    return this.#state.lastSessionOf(node.id);
+    return this.#state.getLastSession(node.id);
   }
 
   #buildContext(node: AgentNode | RouterNode): InvocationBuildContext {
