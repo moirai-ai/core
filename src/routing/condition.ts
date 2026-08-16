@@ -68,7 +68,7 @@ function evaluate(node: jsep.Expression, context: EvaluationContext): unknown {
 
     const key = memberKey(node, context);
 
-    return isRecord(object) ? object[key] : undefined;
+    return isIndexable(object) ? object[key] : undefined;
   }
 
   if (isUnary(node)) {
@@ -212,6 +212,7 @@ function isArray(node: jsep.Expression): node is jsep.ArrayExpression {
   return node.type === 'ArrayExpression';
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** Whether a value can be read by key. Arrays count: `outputs.items[0]` has to keep working. */
+function isIndexable(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }

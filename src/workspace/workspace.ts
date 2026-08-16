@@ -31,7 +31,8 @@ import { type ExecutionContext } from '../scheduler/executor.js';
 import { FlowGraph } from '../scheduler/graph.js';
 import { Run } from '../scheduler/run.js';
 import { validate } from '../utils/validation.js';
-import { isExistingFile, isMissingFile, isPlainObject, readText, readYaml } from './files.js';
+import { isPlainObject } from '../utils/guards.js';
+import { isExistingFile, isMissingFile, readText, readYaml } from './files.js';
 import {
   resolveAgentsPath,
   resolveConfigPath,

@@ -26,6 +26,7 @@ import {
   type RunTotals,
 } from '../runs/model.js';
 import { type ToolDefinition } from '../tools/model.js';
+import { isPlainObject } from '../utils/guards.js';
 import {
   buildInvocationRequest,
   buildRouterInvocationRequest,
@@ -902,7 +903,7 @@ export class Scheduler {
 
   /** Validate and extract a router's `next` choice: string ids drawn from the node's candidates. */
   static #extractRouterNext(output: JsonValue, node: RouterNode): string[] {
-    if (output === null || typeof output !== 'object' || Array.isArray(output)) {
+    if (!isPlainObject(output)) {
       throw new ExecutionError(`Router "${node.id}" must output an object with a "next" array.`);
     }
 

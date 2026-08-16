@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
+import { isPlainObject } from '../utils/guards.js';
 import { parseYaml } from '../utils/yaml.js';
 
 /** Read a file, or null when there is none; anything else about it is an error worth raising. */
@@ -32,8 +33,4 @@ export function isExistingFile(error: unknown): boolean {
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return isPlainObject(error) && String(error.code) === code;
-}
-
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
