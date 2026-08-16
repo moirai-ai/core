@@ -19,7 +19,7 @@ import {
   NodeState,
   RunStatus,
 } from '../../src/runs/model.js';
-import { askOverSocket } from '../../src/clarify/ask-client.js';
+import { AskClient } from '../../src/clarify/ask-client.js';
 import {
   RUN_SNAPSHOT_SCHEMA,
   type RunSnapshot,
@@ -458,7 +458,7 @@ describe('Run', () => {
         nodeId: string,
         request: InvocationRequest,
       ): AsyncGenerator<MoiraiEvent, RunSummary> {
-        const picked = await askOverSocket(clarifySocketPath(request), {
+        const picked = await new AskClient(clarifySocketPath(request)).ask({
           nodeId,
           prompt: 'Pick one',
           allowFreeform: true,
