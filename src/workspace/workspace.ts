@@ -246,10 +246,11 @@ export class Workspace {
   }
 
   /**
-   * Start a new run of one of the workspace's flows. Its history is filed under the flow and the
-   * run id, unless the workspace keeps no history at all.
+   * Set up a new run of one of the workspace's flows. Nothing is touched on disk until the run is
+   * started; from then on its history is filed under the flow and the run id, unless the workspace
+   * keeps no history at all.
    */
-  async createRun(flow: Flow, options: CreateRunOptions = {}): Promise<Run> {
+  createRun(flow: Flow, options: CreateRunOptions = {}): Run {
     return this.#newRun(flow, options.runId ?? randomUUID(), options, undefined, options.input);
   }
 
@@ -265,14 +266,14 @@ export class Workspace {
     return moiraiDirOf(this.rootDir);
   }
 
-  /** Assemble a run over this workspace, opening its history unless the workspace keeps none. */
-  async #newRun(
+  /** Assemble a run over this workspace, ready to open its history when it starts. */
+  #newRun(
     flow: Flow,
     runId: string,
     overrides: RunOverrides,
     snapshot?: RunSnapshot,
     input?: JsonValue,
-  ): Promise<Run> {
+  ): Run {
     return new Run({
       flow,
       config: this.config,
@@ -283,7 +284,7 @@ export class Workspace {
       snapshot,
       vars: this.config.vars,
       addDirs: [this.rootDir],
-      store: await this.#openStore(flow.id, runId),
+      openStore: this.#storeOpener(flow.id, runId),
       getAdapter: overrides.getAdapter,
       spawn: overrides.spawn,
       signal: overrides.signal,
@@ -291,11 +292,16 @@ export class Workspace {
     });
   }
 
-  /** Open the run's history, or nothing when the workspace has resuming turned off. */
-  async #openStore(flowId: string, runId: string): Promise<RunStore | undefined> {
+  /**
+   * How the run opens its history when it starts, or nothing when the workspace keeps none. Opening
+   * is left to the run so that creating one holds no file open until it is actually started.
+   */
+  #storeOpener(flowId: string, runId: string): (() => Promise<RunStore>) | undefined {
     if (!this.config.resume.enabled) return undefined;
 
-    return FileRunStore.open({ dir: this.#moiraiDir, flowId, runId });
+    const location = { dir: this.#moiraiDir, flowId, runId };
+
+    return () => FileRunStore.open(location);
   }
 
   /** The flow a run belongs to, found by the history directory it was filed under. */

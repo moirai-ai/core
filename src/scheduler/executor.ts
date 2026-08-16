@@ -54,8 +54,12 @@ export interface ExecutionContext {
   vars?: Record<string, VarValue>;
   /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
   snapshot?: RunSnapshot;
-  /** Where the run's events and checkpoints are recorded; without one the run keeps no history. */
-  store?: RunStore;
+  /**
+   * Opens where the run's events and checkpoints are recorded; without it the run keeps no history.
+   * Opened when the run starts and closed when it ends, so a run that is never started — or one
+   * whose flow turns out to be unrunnable — holds no file open.
+   */
+  openStore?: () => Promise<RunStore>;
   addDirs?: readonly string[];
   getAdapter?: (id: Adapter) => CliAdapter;
   control?: RunControl;
@@ -190,23 +194,27 @@ export class Scheduler {
   async *#record(
     events: AsyncGenerator<MoiraiEvent, RunResult>,
   ): AsyncGenerator<MoiraiEvent, RunResult> {
-    const store = this.#context.store;
+    const store = await this.#context.openStore?.();
 
     if (store === undefined) return yield* events;
 
-    let step = await events.next();
+    try {
+      let step = await events.next();
 
-    while (!step.done) {
-      await store.append(step.value);
+      while (!step.done) {
+        await store.append(step.value);
 
-      if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
+        if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
 
-      yield step.value;
+        yield step.value;
 
-      step = await events.next();
+        step = await events.next();
+      }
+
+      return step.value;
+    } finally {
+      await store.close();
     }
-
-    return step.value;
   }
 
   /** The run as it stands: what a resumed run is rebuilt from. */

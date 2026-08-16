@@ -85,7 +85,7 @@ describe('Workspace#createRun', () => {
   it('runs a flow of the workspace and files its history under the run id', async () => {
     const workspace = await loadWorkspace();
     const flow = await workspace.loadFlow('build');
-    const run = await workspace.createRun(flow, { runId: 'run-1', getAdapter: fakeAdapter });
+    const run = workspace.createRun(flow, { runId: 'run-1', getAdapter: fakeAdapter });
 
     const result = await run.start();
     const runDir = path.join(rootDir, '.moirai', 'history', 'build', 'run-1');
@@ -103,8 +103,8 @@ describe('Workspace#createRun', () => {
   it('gives each run an id of its own', async () => {
     const workspace = await loadWorkspace();
     const flow = await workspace.loadFlow('build');
-    const first = await workspace.createRun(flow, { getAdapter: fakeAdapter });
-    const second = await workspace.createRun(flow, { getAdapter: fakeAdapter });
+    const first = workspace.createRun(flow, { getAdapter: fakeAdapter });
+    const second = workspace.createRun(flow, { getAdapter: fakeAdapter });
 
     expect(first.id).not.toBe(second.id);
   });
@@ -117,7 +117,7 @@ describe('Workspace#createRun', () => {
     );
 
     const workspace = await loadWorkspace();
-    const run = await workspace.createRun(await workspace.loadFlow('build'), {
+    const run = workspace.createRun(await workspace.loadFlow('build'), {
       runId: 'run-1',
       getAdapter: fakeAdapter,
     });
@@ -150,7 +150,7 @@ describe('Workspace.resumeRun', () => {
   it('picks a recorded run back up, held until it is resumed', async () => {
     const workspace = await loadWorkspace();
     const flow = await workspace.loadFlow('build');
-    const first = await workspace.createRun(flow, { runId: 'run-1', getAdapter: fakeAdapter });
+    const first = workspace.createRun(flow, { runId: 'run-1', getAdapter: fakeAdapter });
 
     await first.start();
 
@@ -173,9 +173,9 @@ describe('Workspace.resumeRun', () => {
   });
 
   it('refuses a run id nothing was recorded under', async () => {
-    await (
-      await loadWorkspace()
-    ).createRun(await (await loadWorkspace()).loadFlow('build'), {
+    const workspace = await loadWorkspace();
+
+    workspace.createRun(await workspace.loadFlow('build'), {
       runId: 'run-1',
       getAdapter: fakeAdapter,
     });

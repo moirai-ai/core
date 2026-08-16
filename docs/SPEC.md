@@ -434,11 +434,13 @@ class Workspace {
   loadFlow(flowId: string): Promise<Flow>;
   listFlows(): Promise<FlowSummary[]>; // id, name, description, path
   validateFlow(flow: Flow): FlowIssue[]; // reports, never throws
-  createRun(flow: Flow, opts?: { input?: JsonValue; runId?: string }): Promise<Run>;
+  createRun(flow: Flow, opts?: { input?: JsonValue; runId?: string }): Run;
 }
 ```
 
-`createRun` and `resumeRun` also take the injectables a caller may need to substitute —
+A run touches no file until it is started: `createRun` only assembles it, and the history it writes
+to is opened when the run starts and closed when it ends. `createRun` and `resumeRun` also take the
+injectables a caller may need to substitute —
 `getAdapter`, `spawn`, `signal`, `now` — which is how a CLI wires cancellation and how tests drive
 a run without spawning anything.
 
