@@ -12,7 +12,7 @@ import {
 } from '../flows/model.js';
 import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
 import { type RunStore } from '../history/store.js';
-import { evaluateCondition } from '../routing/condition.js';
+import { ConditionEvaluator } from '../routing/condition.js';
 import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
 import { type Spawner } from '../runner/process.js';
 import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
@@ -695,7 +695,10 @@ export class Scheduler {
     }
 
     if (edge.kind === EdgeKind.Conditional) {
-      const holds = evaluateCondition(edge.when ?? '', this.#state.conditionContext(node.id));
+      const holds = ConditionEvaluator.evaluate(
+        edge.when ?? '',
+        this.#state.conditionContext(node.id),
+      );
       return holds ? EdgeSignal.Fire : EdgeSignal.Skip;
     }
 
