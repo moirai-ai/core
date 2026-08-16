@@ -47,7 +47,7 @@
     "lint:strict": "yarn lint --max-warnings=0 && yarn format",
     "format": "prettier -c .",
     "format:fix": "prettier -w .",
-    "typecheck": "tsc --noEmit --incremental false",
+    "typecheck": "tsc --noEmit --incremental false && tsc -p tests --noEmit --incremental false",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest"
   },
   "dependencies": {

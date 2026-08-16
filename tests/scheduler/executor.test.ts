@@ -33,7 +33,7 @@ import {
   type PendingPause,
   type RunControl,
 } from '../../src/scheduler/control.js';
-import { type ExecutionContext, Scheduler } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult, Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: 'claude',
@@ -93,10 +93,7 @@ async function drive(
   adapter: CliAdapter,
   extra: Partial<ExecutionContext> = {},
   onEvent: (event: MoiraiEvent) => void = () => undefined,
-): Promise<{
-  events: MoiraiEvent[];
-  result: { status: RunStatus; outputs: Record<string, JsonValue> };
-}> {
+): Promise<{ events: MoiraiEvent[]; result: RunResult }> {
   const context: ExecutionContext = {
     flow,
     config: CONFIG_SCHEMA.parse({ version: 1 }),
