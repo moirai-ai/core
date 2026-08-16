@@ -31,8 +31,8 @@ describe('FlowGraph', () => {
     );
 
     expect([...graph.nodes.keys()]).toEqual(['a', 'b', 'c']);
-    expect(graph.outgoing.get('a')?.map((e) => e.id)).toEqual(['a-b']);
-    expect(graph.incoming.get('c')?.map((e) => e.id)).toEqual(['b-c']);
+    expect(graph.outgoingEdges.get('a')?.map((e) => e.id)).toEqual(['a-b']);
+    expect(graph.incomingEdges.get('c')?.map((e) => e.id)).toEqual(['b-c']);
     expect(graph.backEdgeIds.size).toBe(0);
   });
 
@@ -57,7 +57,7 @@ describe('FlowGraph', () => {
     expect([...graph.backEdgeIds]).toEqual(['a-a']);
   });
 
-  it('keeps every incoming edge of a wait-all join as a forward edge', () => {
+  it('keeps every incomingEdges edge of a wait-all join as a forward edge', () => {
     const graph = new FlowGraph(
       flow({
         entry: ['a'],

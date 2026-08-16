@@ -640,7 +640,7 @@ export class Scheduler {
     }
 
     const onReject = node.approval?.onReject ?? '';
-    const rejectEdge = (this.#graph.outgoing.get(nodeId) ?? []).find(
+    const rejectEdge = (this.#graph.outgoingEdges.get(nodeId) ?? []).find(
       (edge) => edge.id === onReject,
     );
 
@@ -680,7 +680,7 @@ export class Scheduler {
 
   /** Assign a signal to every outgoing edge, then let each target react to it. */
   *#signalOutgoing(sourceId: string, decide: (edge: Edge) => EdgeSignal): Generator<MoiraiEvent> {
-    const edges = this.#graph.outgoing.get(sourceId) ?? [];
+    const edges = this.#graph.outgoingEdges.get(sourceId) ?? [];
 
     for (const edge of edges) this.#signals.set(edge.id, decide(edge));
 
@@ -716,13 +716,13 @@ export class Scheduler {
 
     if (this.#state.getState(nodeId) !== NodeState.Pending) return;
 
-    const incoming = this.#graph.forwardIncoming(nodeId);
+    const incomingEdges = this.#graph.forwardIncoming(nodeId);
 
-    if (incoming.length === 0) return;
+    if (incomingEdges.length === 0) return;
 
-    if (!incoming.every((edge) => this.#signals.has(edge.id))) return;
+    if (!incomingEdges.every((edge) => this.#signals.has(edge.id))) return;
 
-    const fires = incoming.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
+    const fires = incomingEdges.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
 
     yield* fires ? this.#beginIteration(nodeId) : this.#skip(nodeId);
   }
@@ -737,7 +737,7 @@ export class Scheduler {
   *#maybeReArm(headerId: string): Generator<MoiraiEvent> {
     if (this.#isHalted()) return;
 
-    const backEdges = (this.#graph.incoming.get(headerId) ?? []).filter((edge) =>
+    const backEdges = (this.#graph.incomingEdges.get(headerId) ?? []).filter((edge) =>
       this.#graph.backEdgeIds.has(edge.id),
     );
 

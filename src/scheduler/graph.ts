@@ -17,8 +17,8 @@ export class FlowGraph {
   readonly nodes: ReadonlyMap<string, FlowNode>;
   readonly edges: ReadonlyMap<string, Edge>;
   readonly entry: readonly string[];
-  readonly outgoing: ReadonlyMap<string, readonly Edge[]>;
-  readonly incoming: ReadonlyMap<string, readonly Edge[]>;
+  readonly outgoingEdges: ReadonlyMap<string, readonly Edge[]>;
+  readonly incomingEdges: ReadonlyMap<string, readonly Edge[]>;
   /** Ids of edges that close a loop — they point back to an ancestor in a DFS from the entry. */
   readonly backEdgeIds: ReadonlySet<string>;
 
@@ -29,25 +29,25 @@ export class FlowGraph {
 
     const nodes = new Map(flow.nodes.map((node): [string, FlowNode] => [node.id, node]));
     const edges = new Map(flow.edges.map((edge): [string, Edge] => [edge.id, edge]));
-    const outgoing = new Map<string, Edge[]>();
-    const incoming = new Map<string, Edge[]>();
+    const outgoingEdges = new Map<string, Edge[]>();
+    const incomingEdges = new Map<string, Edge[]>();
 
     for (const node of flow.nodes) {
-      outgoing.set(node.id, []);
-      incoming.set(node.id, []);
+      outgoingEdges.set(node.id, []);
+      incomingEdges.set(node.id, []);
     }
 
     for (const edge of flow.edges) {
-      outgoing.get(edge.from)?.push(edge);
-      incoming.get(edge.to)?.push(edge);
+      outgoingEdges.get(edge.from)?.push(edge);
+      incomingEdges.get(edge.to)?.push(edge);
     }
 
     this.nodes = nodes;
     this.edges = edges;
     this.entry = flow.entry;
-    this.outgoing = outgoing;
-    this.incoming = incoming;
-    this.backEdgeIds = FlowGraph.#classifyBackEdges(flow.entry, outgoing);
+    this.outgoingEdges = outgoingEdges;
+    this.incomingEdges = incomingEdges;
+    this.backEdgeIds = FlowGraph.#classifyBackEdges(flow.entry, outgoingEdges);
   }
 
   /**
@@ -123,7 +123,7 @@ export class FlowGraph {
    * back-edges, which re-arm the node on a later iteration rather than gate its first run.
    */
   forwardIncoming(nodeId: string): readonly Edge[] {
-    return (this.incoming.get(nodeId) ?? []).filter((edge) => !this.backEdgeIds.has(edge.id));
+    return (this.incomingEdges.get(nodeId) ?? []).filter((edge) => !this.backEdgeIds.has(edge.id));
   }
 
   /**
@@ -140,8 +140,8 @@ export class FlowGraph {
       throw new GraphError(`Edge "${backEdgeId}" is not a loop back-edge.`);
     }
 
-    const fromHeader = this.#reachable(backEdge.to, this.outgoing, (edge) => edge.to);
-    const toSource = this.#reachable(backEdge.from, this.incoming, (edge) => edge.from);
+    const fromHeader = this.#reachable(backEdge.to, this.outgoingEdges, (edge) => edge.to);
+    const toSource = this.#reachable(backEdge.from, this.incomingEdges, (edge) => edge.from);
     const body = new Set<string>();
 
     for (const nodeId of fromHeader) {
@@ -182,7 +182,7 @@ export class FlowGraph {
 
   static #classifyBackEdges(
     entry: readonly string[],
-    outgoing: ReadonlyMap<string, readonly Edge[]>,
+    outgoingEdges: ReadonlyMap<string, readonly Edge[]>,
   ): Set<string> {
     const backEdgeIds = new Set<string>();
     const onStack = new Set<string>();
@@ -191,7 +191,7 @@ export class FlowGraph {
     const visit = (nodeId: string): void => {
       onStack.add(nodeId);
 
-      for (const edge of outgoing.get(nodeId) ?? []) {
+      for (const edge of outgoingEdges.get(nodeId) ?? []) {
         if (onStack.has(edge.to)) {
           backEdgeIds.add(edge.id);
         } else if (!done.has(edge.to)) {
