@@ -11,11 +11,17 @@ export interface SpawnRequest {
   stdin?: string;
 }
 
+/** How a process ended: its exit code, or the signal that killed it. */
+export interface ProcessExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
 /** A spawned process, abstracted so it can be faked in tests. */
 export interface SpawnedProcess {
   stdout: AsyncIterable<Uint8Array>;
   stderr: AsyncIterable<Uint8Array>;
-  wait(): Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  wait(): Promise<ProcessExit>;
   kill(): void;
 }
 
@@ -92,8 +98,8 @@ function nodeSpawner(request: SpawnRequest): SpawnedProcess {
     stdout: child.stdout,
     stderr: child.stderr,
     wait: () =>
-      new Promise((resolve) => {
-        child.on('close', (code, signal) => resolve({ code, signal }));
+      new Promise<ProcessExit>((resolve) => {
+        child.once('close', (code, signal) => resolve({ code, signal }));
       }),
     kill: () => {
       child.kill();
