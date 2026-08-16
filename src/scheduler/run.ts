@@ -7,6 +7,7 @@ import { SocketClarifyBridge } from '../clarify/socket-bridge.js';
 import { NodeType } from '../flows/model.js';
 import { type RunSnapshot } from '../history/model.js';
 import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
+import { type Wakeup } from '../utils/wakeup.js';
 import {
   type ApprovalDecision,
   type ApprovalRequest,
@@ -43,7 +44,7 @@ export class Run implements RunControl {
 
   // The replayable event stream shared with `watchEvents()` consumers.
   readonly #buffer: MoiraiEvent[] = [];
-  #wakeups: (() => void)[] = [];
+  #wakeups: Wakeup[] = [];
   #closed = false;
 
   constructor(context: ExecutionContext) {

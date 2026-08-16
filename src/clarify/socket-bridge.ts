@@ -10,6 +10,7 @@ import {
 } from '../scheduler/control.js';
 import { type JsonValue } from '../runs/model.js';
 import { noop } from '../utils/noop.js';
+import { type Wakeup } from '../utils/wakeup.js';
 
 type AskMessage = z.infer<typeof ASK_MESSAGE_SCHEMA>;
 
@@ -32,7 +33,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
 
   readonly #server: Server;
   readonly #queue: PendingQuestion[] = [];
-  #wakeups: (() => void)[] = [];
+  #wakeups: Wakeup[] = [];
   #done = false;
 
   constructor(socketPath: string) {
