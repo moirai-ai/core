@@ -61,7 +61,7 @@ export class Scheduler {
   // The concurrent race: edge signals, in-flight nodes, and pending decisions/answers.
   readonly #signals = new Map<string, EdgeSignal>();
   readonly #running = new Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>();
-  readonly #nexts = new Map<string, Promise<LoopSignal>>();
+  readonly #nodeSignals = new Map<string, Promise<LoopSignal>>();
   readonly #approvals = new Map<string, Promise<LoopSignal>>();
   readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
@@ -162,7 +162,7 @@ export class Scheduler {
 
         if (questionNext) waits.push(questionNext);
 
-        for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nexts]) {
+        for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nodeSignals]) {
           if (!this.#isPaused(nodeId)) waits.push(wait);
         }
 
@@ -226,7 +226,7 @@ export class Scheduler {
             }
 
             this.#running.delete(signal.nodeId);
-            this.#nexts.delete(signal.nodeId);
+            this.#nodeSignals.delete(signal.nodeId);
             yield* this.#settle(signal.nodeId, signal.step.value);
             continue;
           }
@@ -252,7 +252,7 @@ export class Scheduler {
   /** Whether the run still owes work: in-flight nodes, pending decisions, held starts, or pauses. */
   #hasPendingWork(): boolean {
     return (
-      this.#nexts.size > 0 ||
+      this.#nodeSignals.size > 0 ||
       this.#approvals.size > 0 ||
       this.#answers.size > 0 ||
       this.#deferredStarts.size > 0 ||
@@ -407,7 +407,7 @@ export class Scheduler {
 
     if (!generator) return;
 
-    this.#nexts.set(
+    this.#nodeSignals.set(
       nodeId,
       generator.next().then(
         (step): LoopSignal => ({ kind: SignalKind.Node, nodeId, step }),

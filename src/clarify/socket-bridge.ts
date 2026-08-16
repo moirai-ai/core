@@ -83,14 +83,14 @@ export class SocketClarifyBridge implements ClarifyBridge {
 
       let newline = buffer.indexOf('\n');
       while (newline !== -1) {
-        this.#handleLine(buffer.slice(0, newline), socket);
+        this.#enqueueAsk(buffer.slice(0, newline), socket);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf('\n');
       }
     });
   }
 
-  #handleLine(line: string, socket: Socket): void {
+  #enqueueAsk(line: string, socket: Socket): void {
     if (!line.trim()) return;
 
     const message = SocketClarifyBridge.#parseAsk(line);

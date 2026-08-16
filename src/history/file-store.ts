@@ -31,9 +31,9 @@ export class FileRunStore implements RunStore {
   readonly #runDir: string;
   readonly #events: FileHandle;
 
-  #appends: Promise<void> = Promise.resolve();
-  #pending: RunSnapshot | undefined;
-  #saving: Promise<void> | undefined;
+  #appendChain: Promise<void> = Promise.resolve();
+  #pendingSnapshot: RunSnapshot | undefined;
+  #activeFlush: Promise<void> | undefined;
 
   private constructor(runDir: string, events: FileHandle) {
     this.#runDir = runDir;
@@ -76,39 +76,39 @@ export class FileRunStore implements RunStore {
   }
 
   append(event: MoiraiEvent): Promise<void> {
-    this.#appends = this.#appends.then(async () => {
+    this.#appendChain = this.#appendChain.then(async () => {
       await this.#events.write(`${JSON.stringify(event)}\n`);
     });
 
-    return this.#appends;
+    return this.#appendChain;
   }
 
   save(snapshot: RunSnapshot): Promise<void> {
-    this.#pending = snapshot;
-    this.#saving ??= this.#flush();
+    this.#pendingSnapshot = snapshot;
+    this.#activeFlush ??= this.#flush();
 
-    return this.#saving;
+    return this.#activeFlush;
   }
 
   async close(): Promise<void> {
-    await this.#saving;
-    await this.#appends;
+    await this.#activeFlush;
+    await this.#appendChain;
     await this.#events.close();
   }
 
   /** Write pending checkpoints until none is left, so a burst of saves costs one write. */
   async #flush(): Promise<void> {
-    while (this.#pending) {
-      const snapshot = this.#pending;
+    while (this.#pendingSnapshot) {
+      const snapshot = this.#pendingSnapshot;
       const tempPath = path.join(this.#runDir, `${FileRunStore.#STATE_FILE}.tmp`);
 
-      this.#pending = undefined;
+      this.#pendingSnapshot = undefined;
 
       await writeFile(tempPath, `${JSON.stringify(snapshot, null, 2)}\n`);
       await rename(tempPath, path.join(this.#runDir, FileRunStore.#STATE_FILE));
     }
 
-    this.#saving = undefined;
+    this.#activeFlush = undefined;
   }
 
   static #parse(content: string, source: string): unknown {
