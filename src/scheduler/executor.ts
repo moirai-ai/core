@@ -33,8 +33,9 @@ import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
 import { OutputValidator } from './output.js';
 import { PauseBook } from './pause-book.js';
+import { SignalRace } from './signal-race.js';
 import { RunRecorder } from './recorder.js';
-import { type LoopSignal, type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
+import { type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
 import { RunTally } from './tally.js';
 
@@ -59,15 +60,12 @@ export class Scheduler {
   readonly #validator = new OutputValidator();
   readonly #tally: RunTally;
 
-  // The concurrent race: edge signals, in-flight nodes, and pending decisions/answers.
+  /** How each edge of the graph has signaled, and the outcomes approval gates are holding. */
   readonly #signals = new Map<string, EdgeSignal>();
-  readonly #running = new Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>();
-  readonly #nodeSignals = new Map<string, Promise<LoopSignal>>();
-  readonly #approvals = new Map<string, Promise<LoopSignal>>();
-  readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
 
-  /** The pauses in force, and the node starts they hold back. */
+  /** Everything the run is waiting on, and the pauses that hold parts of it back. */
+  readonly #race: SignalRace;
   readonly #pauses: PauseBook;
 
   constructor(context: ExecutionContext) {
@@ -84,6 +82,7 @@ export class Scheduler {
       signal: context.signal,
       spent: snapshot?.totals,
     });
+    this.#race = new SignalRace(context.clarify?.watchQuestions());
     this.#pauses = new PauseBook(context.control?.watchPauses?.());
 
     for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
@@ -130,9 +129,6 @@ export class Scheduler {
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
-    const questions = this.#context.clarify?.watchQuestions()[Symbol.asyncIterator]();
-    let questionNext = questions ? Scheduler.#primeQuestion(questions) : undefined;
-
     try {
       if (!this.#context.snapshot) {
         for (const entryId of this.#graph.entry) yield* this.#beginIteration(entryId);
@@ -141,14 +137,10 @@ export class Scheduler {
       }
 
       while (this.#hasPendingWork()) {
-        const waits = this.#pauses.collectWaits();
-
-        if (questionNext) waits.push(questionNext);
-
-        for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nodeSignals]) {
-          if (!this.#pauses.isPaused(nodeId)) waits.push(wait);
-        }
-
+        const waits = [
+          ...this.#pauses.collectWaits(),
+          ...this.#race.collectWaits((nodeId) => this.#pauses.isPaused(nodeId)),
+        ];
         const signal = await Promise.race(waits);
 
         if ('nodeId' in signal && this.#pauses.isPaused(signal.nodeId)) continue;
@@ -176,17 +168,17 @@ export class Scheduler {
           }
 
           case SignalKind.Question: {
-            if (!signal.pending || !questions) {
-              questionNext = undefined;
+            if (!signal.pending) {
+              this.#race.stopQuestions();
             } else {
-              questionNext = Scheduler.#primeQuestion(questions);
+              this.#race.watchQuestions();
               yield* this.#onQuestion(signal.pending);
             }
             continue;
           }
 
           case SignalKind.Answer: {
-            this.#answers.delete(signal.nodeId);
+            this.#race.forgetAnswer(signal.nodeId);
             this.#state.setAnswer(signal.nodeId, signal.value);
             signal.pending.respond(signal.value);
             yield this.#state.enter(signal.nodeId, NodeState.Running);
@@ -194,7 +186,7 @@ export class Scheduler {
           }
 
           case SignalKind.Approval: {
-            this.#approvals.delete(signal.nodeId);
+            this.#race.forgetApproval(signal.nodeId);
             yield* this.#resolveApproval(signal.nodeId, signal.decision);
             continue;
           }
@@ -204,12 +196,11 @@ export class Scheduler {
               this.#state.observe(signal.step.value);
 
               yield signal.step.value;
-              this.#prime(signal.nodeId);
+              this.#race.primeNode(signal.nodeId);
               continue;
             }
 
-            this.#running.delete(signal.nodeId);
-            this.#nodeSignals.delete(signal.nodeId);
+            this.#race.finishNode(signal.nodeId);
             yield* this.#settle(signal.nodeId, signal.step.value);
             continue;
           }
@@ -234,12 +225,7 @@ export class Scheduler {
 
   /** Whether the run still owes work: in-flight nodes, pending decisions, held starts, or pauses. */
   #hasPendingWork(): boolean {
-    return (
-      this.#nodeSignals.size > 0 ||
-      this.#approvals.size > 0 ||
-      this.#answers.size > 0 ||
-      this.#pauses.hasPending()
-    );
+    return this.#race.hasPending() || this.#pauses.hasPending();
   }
 
   /** Lift a pause: drop it, announce the resume, and release the starts it no longer holds back. */
@@ -318,29 +304,9 @@ export class Scheduler {
       return;
     }
 
-    this.#running.set(nodeId, this.#runNode(nodeId));
-    this.#prime(nodeId);
+    this.#race.startNode(nodeId, this.#runNode(nodeId));
 
     yield this.#state.enter(nodeId, NodeState.Running);
-  }
-
-  /** Schedule the next event of a running node, tagging the result so a race can be attributed. */
-  #prime(nodeId: string): void {
-    const generator = this.#running.get(nodeId);
-
-    if (!generator) return;
-
-    this.#nodeSignals.set(
-      nodeId,
-      generator.next().then(
-        (step): LoopSignal => ({ kind: SignalKind.Node, nodeId, step }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Node,
-          nodeId,
-          step: { done: true, value: { ok: false, message: describeError(error) } },
-        }),
-      ),
-    );
   }
 
   /** Handle a finished node: record its result, then route onward or pause for an approval. */
@@ -401,16 +367,9 @@ export class Scheduler {
     yield { type: EventType.NodeApprovalRequest, nodeId, message, output: outcome.output };
 
     this.#pendingOutcomes.set(nodeId, outcome);
-    this.#approvals.set(
+    this.#race.expectApproval(
       nodeId,
-      control.requestApproval({ nodeId, message, output: outcome.output }).then(
-        (decision): LoopSignal => ({ kind: SignalKind.Approval, nodeId, decision }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Approval,
-          nodeId,
-          decision: { approved: false, reason: describeError(error) },
-        }),
-      ),
+      control.requestApproval({ nodeId, message, output: outcome.output }),
     );
   }
 
@@ -464,13 +423,7 @@ export class Scheduler {
     yield this.#state.enter(nodeId, NodeState.AwaitingInput);
     yield { type: EventType.NodeQuestion, nodeId, prompt, options, allowFreeform };
 
-    this.#answers.set(
-      nodeId,
-      control.requestAnswer(pending.question).then(
-        (value): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value }),
-        (): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value: null }),
-      ),
-    );
+    this.#race.expectAnswer(nodeId, pending, control.requestAnswer(pending.question));
   }
 
   /** Assign a signal to every outgoing edge, then let each target react to it. */
@@ -671,17 +624,6 @@ export class Scheduler {
       addDirs: this.#context.addDirs,
       clarify: this.#context.clarifyLaunch,
     };
-  }
-
-  /** Pull the next question from the bridge, tagged for the race (`null` once the stream ends). */
-  static #primeQuestion(questions: AsyncIterator<PendingQuestion>): Promise<LoopSignal> {
-    return questions.next().then(
-      (result): LoopSignal => ({
-        kind: SignalKind.Question,
-        pending: result.done === true ? null : result.value,
-      }),
-      (): LoopSignal => ({ kind: SignalKind.Question, pending: null }),
-    );
   }
 
   /** Validate and extract a router's `next` choice: string ids drawn from the node's candidates. */

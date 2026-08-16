@@ -10,5 +10,6 @@ export * from './pause-book.js';
 export * from './recorder.js';
 export * from './run.js';
 export * from './signal.js';
+export * from './signal-race.js';
 export * from './state.js';
 export * from './tally.js';
