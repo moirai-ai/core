@@ -31,8 +31,8 @@ describe('FlowGraph', () => {
     );
 
     expect([...graph.nodes.keys()]).toEqual(['a', 'b', 'c']);
-    expect(graph.outgoing.get('a')?.map((e) => e.id)).toEqual(['a-b']);
-    expect(graph.incoming.get('c')?.map((e) => e.id)).toEqual(['b-c']);
+    expect(graph.outgoingEdges.get('a')?.map((e) => e.id)).toEqual(['a-b']);
+    expect(graph.incomingEdges.get('c')?.map((e) => e.id)).toEqual(['b-c']);
     expect(graph.backEdgeIds.size).toBe(0);
   });
 
@@ -57,7 +57,7 @@ describe('FlowGraph', () => {
     expect([...graph.backEdgeIds]).toEqual(['a-a']);
   });
 
-  it('keeps every incoming edge of a wait-all join as a forward edge', () => {
+  it('keeps every incomingEdges edge of a wait-all join as a forward edge', () => {
     const graph = new FlowGraph(
       flow({
         entry: ['a'],
@@ -146,10 +146,10 @@ describe('loopBody', () => {
   });
 });
 
-describe('FlowGraph.issuesOf', () => {
+describe('FlowGraph.findIssues', () => {
   it('finds nothing wrong with a graph that holds together', () => {
     expect(
-      FlowGraph.issuesOf(
+      FlowGraph.findIssues(
         flow({ entry: ['a'], nodes: [node('a'), node('b')], edges: [edge('a', 'b')] }),
       ),
     ).toEqual([]);
@@ -165,7 +165,7 @@ describe('FlowGraph.issuesOf', () => {
       ],
     });
 
-    expect(FlowGraph.issuesOf(broken).map((issue) => issue.code)).toEqual([
+    expect(FlowGraph.findIssues(broken).map((issue) => issue.code)).toEqual([
       FlowIssueCode.DuplicateNodeId,
       FlowIssueCode.NoEntry,
       FlowIssueCode.UnknownEdgeTarget,
@@ -176,7 +176,7 @@ describe('FlowGraph.issuesOf', () => {
   });
 
   it('addresses each problem to the node or edge that carries it', () => {
-    const issues = FlowGraph.issuesOf(
+    const issues = FlowGraph.findIssues(
       flow({ entry: ['ghost'], nodes: [node('a')], edges: [edge('a', 'nowhere')] }),
     );
 

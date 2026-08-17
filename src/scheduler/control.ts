@@ -33,7 +33,7 @@ export interface PendingQuestion {
  * so the executor's pause/answer logic stays independent of the IPC layer.
  */
 export interface ClarifyBridge {
-  questions(): AsyncIterable<PendingQuestion>;
+  watchQuestions(): AsyncIterable<PendingQuestion>;
 }
 
 /**
@@ -61,5 +61,5 @@ export interface RunControl {
    * nodes queue up rather than overwrite one another. A control channel that cannot pause omits
    * it, and the run then never suspends.
    */
-  pauses?(): AsyncIterable<PendingPause>;
+  watchPauses?(): AsyncIterable<PendingPause>;
 }

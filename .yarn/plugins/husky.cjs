@@ -3,14 +3,14 @@
  * this initializes husky's git hooks after every `yarn install`.
  */
 module.exports = {
-  name: `husky`,
+  name: 'husky',
   factory: (require) => {
-    const { execSync } = require(`child_process`);
+    const { execSync } = require('child_process');
 
     return {
       hooks: {
         afterAllInstalled() {
-          execSync(`yarn husky`, { stdio: `inherit` });
+          execSync('yarn husky', { stdio: 'inherit' });
         },
       },
     };

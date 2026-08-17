@@ -19,7 +19,7 @@ import {
   NodeState,
   RunStatus,
 } from '../../src/runs/model.js';
-import { askOverSocket } from '../../src/clarify/ask-client.js';
+import { AskClient } from '../../src/clarify/ask-client.js';
 import {
   RUN_SNAPSHOT_SCHEMA,
   type RunSnapshot,
@@ -27,7 +27,7 @@ import {
 } from '../../src/history/model.js';
 import { type RunStore } from '../../src/history/store.js';
 import { type ClarifyBridge } from '../../src/scheduler/control.js';
-import { type ExecutionContext, type RunResult } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult } from '../../src/scheduler/context.js';
 import { Run } from '../../src/scheduler/run.js';
 
 function clarifySocketPath(request: InvocationRequest): string {
@@ -150,7 +150,7 @@ async function driveRun(
   });
   const events: MoiraiEvent[] = [];
   const collecting = (async () => {
-    for await (const event of run.events()) {
+    for await (const event of run.watchEvents()) {
       events.push(event);
       react(run, event);
     }
@@ -224,7 +224,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) events.push(event);
+      for await (const event of run.watchEvents()) events.push(event);
     })();
     const result = await run.start();
 
@@ -283,7 +283,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         events.push(event);
         if (event.type === EventType.RunPaused) run.resume();
       }
@@ -386,7 +386,7 @@ describe('Run', () => {
     });
 
     const bridge: ClarifyBridge = {
-      async *questions() {
+      async *watchQuestions() {
         yield {
           question: { nodeId: 'a', prompt: 'Which option?', allowFreeform: true },
           respond: (value) => deliver(value),
@@ -425,7 +425,7 @@ describe('Run', () => {
 
     const events: MoiraiEvent[] = [];
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         events.push(event);
         if (event.type === EventType.NodeQuestion) run.answer(event.nodeId, 'B');
       }
@@ -458,7 +458,7 @@ describe('Run', () => {
         nodeId: string,
         request: InvocationRequest,
       ): AsyncGenerator<MoiraiEvent, RunSummary> {
-        const picked = await askOverSocket(clarifySocketPath(request), {
+        const picked = await new AskClient(clarifySocketPath(request)).ask({
           nodeId,
           prompt: 'Pick one',
           allowFreeform: true,
@@ -485,7 +485,7 @@ describe('Run', () => {
     });
 
     const collecting = (async () => {
-      for await (const event of run.events()) {
+      for await (const event of run.watchEvents()) {
         if (event.type === EventType.NodeQuestion) run.answer(event.nodeId, 'chosen');
       }
     })();

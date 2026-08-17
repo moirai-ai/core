@@ -7,7 +7,7 @@ import {
 import { CONFIG_SCHEMA } from '../../src/config/model.js';
 import { EdgeKind, FLOW_SCHEMA, type Flow, FlowIssueCode } from '../../src/flows/model.js';
 import { McpTransport, ToolKind, type ToolDefinition } from '../../src/tools/model.js';
-import { registryIssuesOf, type WorkspaceRegistries } from '../../src/workspace/validate.js';
+import { findRegistryIssues, type WorkspaceRegistries } from '../../src/workspace/validate.js';
 
 const agent: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: DEFAULT_AGENT_ID,
@@ -58,9 +58,9 @@ function codes(issues: { code: FlowIssueCode }[]): FlowIssueCode[] {
   return issues.map((issue) => issue.code);
 }
 
-describe('registryIssuesOf', () => {
+describe('findRegistryIssues', () => {
   it('passes a flow whose every reference resolves', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({
         nodes: [agentNode('a', { tools: ['Read'] }), agentNode('b')],
@@ -72,7 +72,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('reports every problem at once rather than the first', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({ nodes: [agentNode('a', { agent: 'ghost' }), agentNode('b', { agent: 'phantom' })] }),
     );
@@ -91,16 +91,16 @@ describe('registryIssuesOf', () => {
       edges: [],
     });
 
-    expect(registryIssuesOf(workspace(), flowWithoutAgent)).toEqual([]);
+    expect(findRegistryIssues(workspace(), flowWithoutAgent)).toEqual([]);
     expect(
-      registryIssuesOf({ ...workspace(), agents: new Map() }, flowWithoutAgent).map(
+      findRegistryIssues({ ...workspace(), agents: new Map() }, flowWithoutAgent).map(
         (issue) => issue.message,
       ),
     ).toEqual([`Node "a" references undefined agent "${DEFAULT_AGENT_ID}".`]);
   });
 
   it('reports a tool the agent cannot use', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({ nodes: [agentNode('a', { tools: ['execute_sql', 'Bash'] })] }),
     );
@@ -109,7 +109,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('reports router candidates that are absent or unreachable', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({
         entry: ['r'],
@@ -135,7 +135,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('reports a template that reads state the flow cannot give it', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       {
         ...workspace(),
         config: CONFIG_SCHEMA.parse({ version: 1, vars: { branch: 'main' } }),
@@ -158,7 +158,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('accepts a template that reads the run input and a node upstream of it', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({
         nodes: [
@@ -172,7 +172,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('reports a rejection edge that does not leave the node', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({
         nodes: [agentNode('a', { approval: { required: true, onReject: 'b-a' } }), agentNode('b')],
@@ -184,7 +184,7 @@ describe('registryIssuesOf', () => {
   });
 
   it('accepts the default rejection that just stops the run', () => {
-    const issues = registryIssuesOf(
+    const issues = findRegistryIssues(
       workspace(),
       flow({ nodes: [agentNode('a', { approval: { required: true } })] }),
     );

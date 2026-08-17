@@ -22,9 +22,9 @@ describe('RunState', () => {
   it('starts every node pending at iteration zero', () => {
     const state = new RunState(twoNodeFlow());
 
-    expect(state.stateOf('a')).toBe(NodeState.Pending);
-    expect(state.stateOf('b')).toBe(NodeState.Pending);
-    expect(state.iterationOf('a')).toBe(0);
+    expect(state.getState('a')).toBe(NodeState.Pending);
+    expect(state.getState('b')).toBe(NodeState.Pending);
+    expect(state.getIteration('a')).toBe(0);
   });
 
   it('advances iterations one at a time', () => {
@@ -32,7 +32,7 @@ describe('RunState', () => {
 
     expect(state.enterIteration('a')).toBe(1);
     expect(state.enterIteration('a')).toBe(2);
-    expect(state.iterationOf('a')).toBe(2);
+    expect(state.getIteration('a')).toBe(2);
   });
 
   it('transitions state and emits a node.state event carrying the iteration', () => {
@@ -41,7 +41,7 @@ describe('RunState', () => {
 
     const event = state.enter('a', NodeState.Running);
 
-    expect(state.stateOf('a')).toBe(NodeState.Running);
+    expect(state.getState('a')).toBe(NodeState.Running);
     expect(event).toEqual({
       type: EventType.NodeStateChanged,
       nodeId: 'a',
@@ -55,7 +55,7 @@ describe('RunState', () => {
 
     state.setState('b', NodeState.Skipped);
 
-    expect(state.stateOf('b')).toBe(NodeState.Skipped);
+    expect(state.getState('b')).toBe(NodeState.Skipped);
   });
 
   it('records outputs, answers, and the session a node runs in', () => {
@@ -65,9 +65,9 @@ describe('RunState', () => {
     state.setAnswer('b', 'choice');
     state.setActiveSession('a', 'sess-1');
 
-    expect(state.outputOf('a')).toEqual({ status: 'passed' });
-    expect(state.activeSessionOf('a')).toBe('sess-1');
-    expect(state.lastSessionOf('a')).toBeUndefined();
+    expect(state.getOutput('a')).toEqual({ status: 'passed' });
+    expect(state.getActiveSession('a')).toBe('sess-1');
+    expect(state.getLastSession('a')).toBeUndefined();
   });
 
   it('scratches a node session when the node finishes, keeping it as its last one', () => {
@@ -76,8 +76,8 @@ describe('RunState', () => {
     state.setActiveSession('a', 'sess-1');
     state.enter('a', NodeState.Succeeded);
 
-    expect(state.activeSessionOf('a')).toBeUndefined();
-    expect(state.lastSessionOf('a')).toBe('sess-1');
+    expect(state.getActiveSession('a')).toBeUndefined();
+    expect(state.getLastSession('a')).toBe('sess-1');
   });
 
   it('keeps a running node its session, so an unfinished node can be re-entered', () => {
@@ -87,7 +87,7 @@ describe('RunState', () => {
     state.enter('a', NodeState.Running);
     state.setState('a', NodeState.Pending);
 
-    expect(state.activeSessionOf('a')).toBe('sess-1');
+    expect(state.getActiveSession('a')).toBe('sess-1');
   });
 
   it('starts a looping node on a fresh session each iteration', () => {
@@ -99,8 +99,8 @@ describe('RunState', () => {
     state.enterIteration('a');
     state.setActiveSession('a', 'sess-2');
 
-    expect(state.activeSessionOf('a')).toBe('sess-2');
-    expect(state.lastSessionOf('a')).toBe('sess-1');
+    expect(state.getActiveSession('a')).toBe('sess-2');
+    expect(state.getLastSession('a')).toBe('sess-1');
   });
 
   it('round-trips a run through a checkpoint', () => {
@@ -129,13 +129,13 @@ describe('RunState', () => {
     });
     const restored = RunState.restore(twoNodeFlow(), snapshot);
 
-    expect(restored.stateOf('a')).toBe(NodeState.Succeeded);
-    expect(restored.outputOf('a')).toEqual({ status: 'passed' });
-    expect(restored.lastSessionOf('a')).toBe('sess-1');
-    expect(restored.activeSessionOf('a')).toBeUndefined();
-    expect(restored.stateOf('b')).toBe(NodeState.Running);
-    expect(restored.iterationOf('b')).toBe(1);
-    expect(restored.activeSessionOf('b')).toBe('sess-2');
+    expect(restored.getState('a')).toBe(NodeState.Succeeded);
+    expect(restored.getOutput('a')).toEqual({ status: 'passed' });
+    expect(restored.getLastSession('a')).toBe('sess-1');
+    expect(restored.getActiveSession('a')).toBeUndefined();
+    expect(restored.getState('b')).toBe(NodeState.Running);
+    expect(restored.getIteration('b')).toBe(1);
+    expect(restored.getActiveSession('b')).toBe('sess-2');
     expect(restored.templateContext()).toEqual(state.templateContext());
     expect(restored.snapshot().sessions).toEqual(['sess-1', 'sess-2']);
   });

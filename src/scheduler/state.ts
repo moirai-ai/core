@@ -70,9 +70,9 @@ export class RunState {
 
       if (answer !== undefined) state.#answers.set(nodeId, answer);
 
-      if (activeSessionId !== undefined) state.#activeSessions.set(nodeId, activeSessionId);
+      if (activeSessionId) state.#activeSessions.set(nodeId, activeSessionId);
 
-      if (lastSessionId !== undefined) state.#lastSessions.set(nodeId, lastSessionId);
+      if (lastSessionId) state.#lastSessions.set(nodeId, lastSessionId);
     }
 
     for (const sessionId of snapshot.sessions) state.#sessionLog.add(sessionId);
@@ -87,7 +87,7 @@ export class RunState {
     for (const [nodeId, state] of this.#states) {
       nodes[nodeId] = {
         state,
-        iteration: this.iterationOf(nodeId),
+        iteration: this.getIteration(nodeId),
         output: this.#outputs.get(nodeId),
         answer: this.#answers.get(nodeId),
         activeSessionId: this.#activeSessions.get(nodeId),
@@ -98,8 +98,18 @@ export class RunState {
     return { vars: this.vars, input: this.input, nodes, sessions: [...this.#sessionLog] };
   }
 
-  stateOf(nodeId: string): NodeState {
+  getState(nodeId: string): NodeState {
     return this.#states.get(nodeId) ?? NodeState.Pending;
+  }
+
+  /**
+   * Take from a running node's event whatever this state has to remember — its session, which a
+   * checkpoint needs while the node is still in flight, not only once it ends.
+   */
+  observe(event: MoiraiEvent): void {
+    if (event.type !== EventType.NodeSession) return;
+
+    this.setActiveSession(event.nodeId, event.sessionId);
   }
 
   /** Set a node's lifecycle state without announcing it; used for silent resets such as re-arm. */
@@ -117,24 +127,24 @@ export class RunState {
       type: EventType.NodeStateChanged,
       nodeId,
       state,
-      iteration: this.iterationOf(nodeId),
+      iteration: this.getIteration(nodeId),
     };
   }
 
-  iterationOf(nodeId: string): number {
+  getIteration(nodeId: string): number {
     return this.#iterations.get(nodeId) ?? 0;
   }
 
   /** Advance a node into its next iteration and return the new count (1 on the first entry). */
   enterIteration(nodeId: string): number {
-    const next = this.iterationOf(nodeId) + 1;
+    const next = this.getIteration(nodeId) + 1;
 
     this.#iterations.set(nodeId, next);
 
     return next;
   }
 
-  outputOf(nodeId: string): JsonValue | undefined {
+  getOutput(nodeId: string): JsonValue | undefined {
     return this.#outputs.get(nodeId);
   }
 
@@ -147,7 +157,7 @@ export class RunState {
   }
 
   /** The session a node is running in right now — what re-entering an unfinished node resumes. */
-  activeSessionOf(nodeId: string): string | undefined {
+  getActiveSession(nodeId: string): string | undefined {
     return this.#activeSessions.get(nodeId);
   }
 
@@ -157,7 +167,7 @@ export class RunState {
   }
 
   /** The session of a node's last finished run — what an explicit `session: resume` continues. */
-  lastSessionOf(nodeId: string): string | undefined {
+  getLastSession(nodeId: string): string | undefined {
     return this.#lastSessions.get(nodeId);
   }
 
@@ -168,7 +178,7 @@ export class RunState {
   closeSession(nodeId: string): void {
     const sessionId = this.#activeSessions.get(nodeId);
 
-    if (sessionId === undefined) return;
+    if (!sessionId) return;
 
     this.#activeSessions.delete(nodeId);
     this.#lastSessions.set(nodeId, sessionId);
@@ -191,7 +201,7 @@ export class RunState {
       answers: Object.fromEntries(this.#answers),
       vars: this.vars,
       input: this.input,
-      iteration: this.iterationOf(nodeId),
+      iteration: this.getIteration(nodeId),
     };
   }
 }

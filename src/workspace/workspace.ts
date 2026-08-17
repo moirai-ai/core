@@ -27,37 +27,27 @@ import { type RunSnapshot } from '../history/model.js';
 import { type RunStore } from '../history/store.js';
 import { type JsonValue } from '../runs/model.js';
 import { TOOLS_FILE_SCHEMA, type ToolDefinition } from '../tools/model.js';
-import { type ExecutionContext } from '../scheduler/executor.js';
+import { type ExecutionContext } from '../scheduler/context.js';
 import { FlowGraph } from '../scheduler/graph.js';
 import { Run } from '../scheduler/run.js';
 import { validate } from '../utils/validation.js';
-import { isExistingFile, isMissingFile, isPlainObject, readText, readYaml } from './files.js';
+import { isPlainObject } from '../utils/guards.js';
+import { isExistingFile, isMissingFile, readText, readYaml } from './files.js';
 import {
-  agentsPathOf,
-  configPathOf,
-  flowIdOf,
-  flowPathOf,
-  flowsDirOf,
-  moiraiDirOf,
-  toolsPathOf,
+  resolveAgentsPath,
+  resolveConfigPath,
+  parseFlowId,
+  resolveFlowPath,
+  resolveFlowsDir,
+  resolveMoiraiDir,
+  resolveToolsPath,
   type UserDirOptions,
-  userMoiraiDir,
+  resolveUserMoiraiDir,
 } from './layout.js';
-import { registryIssuesOf } from './validate.js';
+import { findRegistryIssues } from './validate.js';
 import { WorkspaceError } from './workspace-error.js';
 
-const DOTENV_FILE = '.env';
-const GITIGNORE_FILE = '.gitignore';
-
-/** Run history and local secrets are per-machine; the rest of `.moirai/` is meant to be committed. */
-const STARTER_GITIGNORE = `.env\nhistory/\n`;
-
-/** Just enough of a flow file to list it, so a broken graph still shows up in a picker. */
-const FLOW_HEADER_SCHEMA = z.object({
-  id: z.string(),
-  name: z.string(),
-  description: z.string().optional(),
-});
+type FlowHeader = z.infer<typeof FLOW_HEADER_SCHEMA>;
 
 /** Where to read a workspace from; the defaults read the real home and process environment. */
 export interface LoadWorkspaceOptions extends UserDirOptions {
@@ -99,6 +89,19 @@ export interface FlowSummary {
   path: string;
 }
 
+const DOTENV_FILE = '.env';
+const GITIGNORE_FILE = '.gitignore';
+
+/** Run history and local secrets are per-machine; the rest of `.moirai/` is meant to be committed. */
+const STARTER_GITIGNORE = `.env\nhistory/\n`;
+
+/** Just enough of a flow file to list it, so a broken graph still shows up in a picker. */
+const FLOW_HEADER_SCHEMA = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+});
+
 /**
  * A repository set up for Moirai: where it is, how it is configured, and what its flows may draw
  * on. Settings arrive in layers — the schema's own defaults, then the user's `~/.moirai`, then the
@@ -135,15 +138,15 @@ export class Workspace {
    * running it after a partial setup fills in only what is missing.
    */
   static async init(rootDir: string): Promise<InitResult> {
-    const moiraiDir = moiraiDirOf(rootDir);
-    const flowsDir = flowsDirOf(moiraiDir);
+    const moiraiDir = resolveMoiraiDir(rootDir);
+    const flowsDir = resolveFlowsDir(moiraiDir);
     const result: InitResult = { moiraiDir, created: [], skipped: [] };
     const files = [
-      [configPathOf(moiraiDir), Workspace.#starterConfig()],
+      [resolveConfigPath(moiraiDir), Workspace.#starterConfig()],
       [path.join(moiraiDir, GITIGNORE_FILE), STARTER_GITIGNORE],
     ] as const;
 
-    if ((await mkdir(flowsDir, { recursive: true })) === undefined) {
+    if (!(await mkdir(flowsDir, { recursive: true }))) {
       result.skipped.push(flowsDir);
     } else {
       result.created.push(flowsDir);
@@ -162,7 +165,7 @@ export class Workspace {
 
   /** Read the workspace rooted at `rootDir`, layering its settings as described above. */
   static async load(rootDir: string, options: LoadWorkspaceOptions = {}): Promise<Workspace> {
-    const dirs = [userMoiraiDir(options), moiraiDirOf(rootDir)];
+    const dirs = [resolveUserMoiraiDir(options), resolveMoiraiDir(rootDir)];
     const config = await Workspace.#readConfig(dirs);
     const envLookup = await Workspace.#readEnvLookup(rootDir, dirs, config, options.processEnv);
 
@@ -203,11 +206,10 @@ export class Workspace {
    * agree with it — a mismatch would file the run history under a name the picker never shows.
    */
   async loadFlow(flowId: string): Promise<Flow> {
-    const filePath = flowPathOf(moiraiDirOf(this.rootDir), flowId);
+    const filePath = resolveFlowPath(resolveMoiraiDir(this.rootDir), flowId);
     const content = await readText(filePath);
 
-    if (content === null)
-      throw new WorkspaceError(`Flow "${flowId}" was not found at ${filePath}.`);
+    if (!content) throw new WorkspaceError(`Flow "${flowId}" was not found at ${filePath}.`);
 
     const flow = parseFlow(content, filePath);
 
@@ -226,13 +228,13 @@ export class Workspace {
    * the problem. Files that are not flows are left out, as is a workspace with no flows yet.
    */
   async listFlows(): Promise<FlowSummary[]> {
-    const dir = flowsDirOf(moiraiDirOf(this.rootDir));
+    const dir = resolveFlowsDir(resolveMoiraiDir(this.rootDir));
     const summaries: FlowSummary[] = [];
 
     for (const fileName of await Workspace.#listDir(dir)) {
-      const flowId = flowIdOf(fileName);
+      const flowId = parseFlowId(fileName);
 
-      if (flowId === null) continue;
+      if (!flowId) continue;
 
       const filePath = path.join(dir, fileName);
       const header = await Workspace.#readFlowHeader(filePath);
@@ -259,11 +261,11 @@ export class Workspace {
    * what only this workspace's registries can answer.
    */
   validateFlow(flow: Flow): FlowIssue[] {
-    return [...FlowGraph.issuesOf(flow), ...registryIssuesOf(this, flow)];
+    return [...FlowGraph.findIssues(flow), ...findRegistryIssues(this, flow)];
   }
 
   get #moiraiDir(): string {
-    return moiraiDirOf(this.rootDir);
+    return resolveMoiraiDir(this.rootDir);
   }
 
   /** Assemble a run over this workspace, ready to open its history when it starts. */
@@ -306,7 +308,7 @@ export class Workspace {
 
   /** The flow a run belongs to, found by the history directory it was filed under. */
   async #findRunFlow(runId: string): Promise<string> {
-    const historyDir = FileRunStore.historyDirOf(this.#moiraiDir);
+    const historyDir = FileRunStore.resolveHistoryDir(this.#moiraiDir);
 
     for (const flowId of await Workspace.#listDir(historyDir)) {
       if ((await Workspace.#listDir(path.join(historyDir, flowId))).includes(runId)) return flowId;
@@ -321,10 +323,10 @@ export class Workspace {
     let source = 'config.yaml';
 
     for (const dir of dirs) {
-      const filePath = configPathOf(dir);
+      const filePath = resolveConfigPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       if (!isPlainObject(raw)) throw new ConfigError(`${filePath}: expected a mapping.`);
 
@@ -350,7 +352,7 @@ export class Workspace {
 
     const configured = await readText(path.resolve(rootDir, config.env.dotenvPath));
 
-    if (configured !== null) Object.assign(dotenv, parseDotenv(configured));
+    if (configured) Object.assign(dotenv, parseDotenv(configured));
 
     return buildEnvLookup({
       dotenv,
@@ -364,10 +366,10 @@ export class Workspace {
     const agents = new Map<string, AgentDefinition>();
 
     for (const dir of dirs) {
-      const filePath = agentsPathOf(dir);
+      const filePath = resolveAgentsPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       for (const agent of validate(AGENTS_FILE_SCHEMA, raw, filePath).agents) {
         agents.set(agent.id, agent);
@@ -394,10 +396,10 @@ export class Workspace {
     const tools = new Map<string, ToolDefinition>();
 
     for (const dir of dirs) {
-      const filePath = toolsPathOf(dir);
+      const filePath = resolveToolsPath(dir);
       const raw = await readYaml(filePath);
 
-      if (raw === null) continue;
+      if (!raw) continue;
 
       for (const tool of validate(TOOLS_FILE_SCHEMA, raw, filePath).tools) {
         tools.set(tool.id, Workspace.#resolveToolEnv(tool, envLookup, filePath));
@@ -415,7 +417,7 @@ export class Workspace {
   ): ToolDefinition {
     const env = tool.server.env;
 
-    if (env === undefined) return tool;
+    if (!env) return tool;
 
     const context: InterpolationContext = { envLookup, missingNames: new Set() };
     const resolved: Record<string, string> = {};
@@ -504,9 +506,7 @@ export class Workspace {
   }
 
   /** The listable part of a flow file, or null when the file does not read as a flow. */
-  static async #readFlowHeader(
-    filePath: string,
-  ): Promise<z.infer<typeof FLOW_HEADER_SCHEMA> | null> {
+  static async #readFlowHeader(filePath: string): Promise<FlowHeader | null> {
     try {
       const parsed = FLOW_HEADER_SCHEMA.safeParse(await readYaml(filePath));
 

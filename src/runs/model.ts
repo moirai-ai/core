@@ -4,6 +4,47 @@ import { z } from 'zod';
 export type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
+/** Token usage reported by the CLI for one node run. */
+export interface Usage {
+  inputTokens?: number;
+  outputTokens?: number;
+  [key: string]: number | undefined;
+}
+
+/** Aggregate totals for a finished run. */
+export interface RunTotals {
+  usd: number;
+  ms: number;
+  nodes: number;
+}
+
+/**
+ * Events emitted by the engine. Consumed identically by the CLI and, via the
+ * JSON-RPC transport, by the VS Code extension; also appended to `events.jsonl`.
+ */
+export type MoiraiEvent =
+  | { type: EventType.RunStarted; runId: string; flowId: string }
+  | { type: EventType.NodeStateChanged; nodeId: string; state: NodeState; iteration: number }
+  | { type: EventType.NodeToken; nodeId: string; text: string }
+  | { type: EventType.NodeToolUse; nodeId: string; tool: string; input: JsonValue }
+  | { type: EventType.NodeToolResult; nodeId: string; tool: string; output: JsonValue }
+  | { type: EventType.NodeThinking; nodeId: string; text: string }
+  | { type: EventType.NodeOutput; nodeId: string; output: JsonValue }
+  | { type: EventType.NodeCost; nodeId: string; usd: number; usage: Usage }
+  | { type: EventType.NodeSession; nodeId: string; sessionId: string }
+  | {
+      type: EventType.NodeQuestion;
+      nodeId: string;
+      prompt: string;
+      options?: string[];
+      allowFreeform: boolean;
+    }
+  | { type: EventType.NodeApprovalRequest; nodeId: string; message: string; output: JsonValue }
+  | { type: EventType.RunPaused; nodeId?: string; reason: string }
+  | { type: EventType.RunResumed; nodeId?: string; reason: string }
+  | { type: EventType.RunFinished; status: RunStatus; totals: RunTotals }
+  | { type: EventType.Error; nodeId?: string; message: string; cause?: string };
+
 /** Validates and narrows an unknown (JSON-parsed) value to {@link JsonValue}. */
 export const JSON_VALUE_SCHEMA: z.ZodType<JsonValue> = z.lazy(() =>
   z.union([
@@ -63,44 +104,3 @@ export enum EventType {
   RunFinished = 'run.finished',
   Error = 'error',
 }
-
-/** Token usage reported by the CLI for one node run. */
-export interface Usage {
-  inputTokens?: number;
-  outputTokens?: number;
-  [key: string]: number | undefined;
-}
-
-/** Aggregate totals for a finished run. */
-export interface RunTotals {
-  usd: number;
-  ms: number;
-  nodes: number;
-}
-
-/**
- * Events emitted by the engine. Consumed identically by the CLI and, via the
- * JSON-RPC transport, by the VS Code extension; also appended to `events.jsonl`.
- */
-export type MoiraiEvent =
-  | { type: EventType.RunStarted; runId: string; flowId: string }
-  | { type: EventType.NodeStateChanged; nodeId: string; state: NodeState; iteration: number }
-  | { type: EventType.NodeToken; nodeId: string; text: string }
-  | { type: EventType.NodeToolUse; nodeId: string; tool: string; input: JsonValue }
-  | { type: EventType.NodeToolResult; nodeId: string; tool: string; output: JsonValue }
-  | { type: EventType.NodeThinking; nodeId: string; text: string }
-  | { type: EventType.NodeOutput; nodeId: string; output: JsonValue }
-  | { type: EventType.NodeCost; nodeId: string; usd: number; usage: Usage }
-  | { type: EventType.NodeSession; nodeId: string; sessionId: string }
-  | {
-      type: EventType.NodeQuestion;
-      nodeId: string;
-      prompt: string;
-      options?: string[];
-      allowFreeform: boolean;
-    }
-  | { type: EventType.NodeApprovalRequest; nodeId: string; message: string; output: JsonValue }
-  | { type: EventType.RunPaused; nodeId?: string; reason: string }
-  | { type: EventType.RunResumed; nodeId?: string; reason: string }
-  | { type: EventType.RunFinished; status: RunStatus; totals: RunTotals }
-  | { type: EventType.Error; nodeId?: string; message: string; cause?: string };

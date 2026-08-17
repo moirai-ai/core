@@ -1,105 +1,25 @@
-import { type Adapter, type AgentDefinition } from '../agents/model.js';
-import { agentIdOf } from '../agents/resolve.js';
-import { type MoiraiConfig, type VarValue } from '../config/model.js';
-import {
-  type AgentNode,
-  type Edge,
-  EdgeKind,
-  type Flow,
-  type FlowNode,
-  NodeType,
-  type RouterNode,
-} from '../flows/model.js';
-import { type PauseSnapshot, type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
-import { type RunStore } from '../history/store.js';
-import { evaluateCondition } from '../routing/condition.js';
-import { type CliAdapter, type InvocationRequest } from '../runner/adapter.js';
-import { type Spawner } from '../runner/process.js';
-import { getAdapter as defaultGetAdapter } from '../runner/registry.js';
+import { type Edge, EdgeKind, type FlowNode, NodeType } from '../flows/model.js';
+import { type RunSnapshot, SNAPSHOT_VERSION } from '../history/model.js';
+import { ConditionEvaluator } from '../routing/condition.js';
 import {
   EdgeSignal,
   EventType,
-  type JsonValue,
   type MoiraiEvent,
   NodeState,
-  RunStatus,
   type RunTotals,
 } from '../runs/model.js';
-import { type ToolDefinition } from '../tools/model.js';
-import {
-  buildInvocationRequest,
-  buildRouterInvocationRequest,
-  type ClarifyLaunch,
-  type InvocationBuildContext,
-} from './caller.js';
-import {
-  type ApprovalDecision,
-  type ClarifyBridge,
-  type PendingPause,
-  type PendingQuestion,
-  type RunControl,
-} from './control.js';
+import { describeError } from '../utils/describe-error.js';
+import { type ApprovalDecision, type PendingPause, type PendingQuestion } from './control.js';
+import { type ExecutionContext, type RunResult } from './context.js';
 import { ExecutionError } from './execution-error.js';
 import { FlowGraph } from './graph.js';
-import { OutputValidator } from './output.js';
+import { NodeInvoker } from './node-invoker.js';
+import { PauseBook } from './pause-book.js';
+import { RunRecorder } from './recorder.js';
+import { SignalRace } from './signal-race.js';
+import { type NodeOutcome, SignalKind, type SucceededOutcome } from './signal.js';
 import { RunState } from './state.js';
-
-/** Everything needed to execute one flow: the graph, registries, run input, and injectable IO. */
-export interface ExecutionContext {
-  flow: Flow;
-  config: MoiraiConfig;
-  agents: ReadonlyMap<string, AgentDefinition>;
-  tools: ReadonlyMap<string, ToolDefinition>;
-  runId: string;
-  input?: JsonValue;
-  vars?: Record<string, VarValue>;
-  /** A checkpoint to pick the run up from, instead of starting it at its entry nodes. */
-  snapshot?: RunSnapshot;
-  /**
-   * Opens where the run's events and checkpoints are recorded; without it the run keeps no history.
-   * Opened when the run starts and closed when it ends, so a run that is never started — or one
-   * whose flow turns out to be unrunnable — holds no file open.
-   */
-  openStore?: () => Promise<RunStore>;
-  addDirs?: readonly string[];
-  getAdapter?: (id: Adapter) => CliAdapter;
-  control?: RunControl;
-  clarify?: ClarifyBridge;
-  clarifyLaunch?: ClarifyLaunch;
-  spawn?: Spawner;
-  signal?: AbortSignal;
-  now?: () => number;
-}
-
-/** The terminal outcome of a run: its status, aggregate totals, and every node's output. */
-export interface RunResult {
-  status: RunStatus;
-  totals: RunTotals;
-  outputs: Record<string, JsonValue>;
-}
-
-/** The result of running one node: its output (on success) or a reason (on failure). */
-type SucceededOutcome = { ok: true; output: JsonValue; usd: number; routerNext?: string[] };
-type NodeOutcome = SucceededOutcome | { ok: false; message?: string };
-
-/** Discriminates the waits merged into the scheduler's race. */
-enum SignalKind {
-  Node = 'node',
-  Approval = 'approval',
-  Question = 'question',
-  Answer = 'answer',
-  Pause = 'pause',
-  Resume = 'resume',
-}
-
-/** A resolved wait in the scheduler's race, tagged so the loop can attribute and dispatch it. */
-type LoopSignal =
-  | { kind: SignalKind.Node; nodeId: string; step: IteratorResult<MoiraiEvent, NodeOutcome> }
-  | { kind: SignalKind.Approval; nodeId: string; decision: ApprovalDecision }
-  | { kind: SignalKind.Question; pending: PendingQuestion | null }
-  | { kind: SignalKind.Answer; nodeId: string; pending: PendingQuestion; value: JsonValue }
-  | { kind: SignalKind.Pause; pending: PendingPause | null }
-  | { kind: SignalKind.Resume; pause: PendingPause; reason: string };
+import { RunTally } from './tally.js';
 
 /**
  * Executes one flow. Entry nodes start immediately; each node's forward incoming edges form a
@@ -112,70 +32,51 @@ type LoopSignal =
  * the race and its pending starts are kept back, while every other branch keeps running. The node
  * itself is left alone — its process keeps going, but nothing pulls its stream, so its events are
  * delivered in order once the pause is lifted.
+ *
+ * What the loop coordinates lives beside it: a {@link SignalRace} holds everything being waited on,
+ * a {@link PauseBook} the pauses and the starts they hold back, a {@link NodeInvoker} the running of
+ * a single node, a {@link RunTally} what the run has spent and whether it is over, and a
+ * {@link RunRecorder} the history it leaves behind. This class owns only the graph walk: what starts,
+ * what each edge signals, and what a finished node routes to.
  */
 export class Scheduler {
-  /** The events after which the run has reached a state worth checkpointing. */
-  static readonly #CHECKPOINTED_EVENTS = new Set([
-    EventType.NodeStateChanged,
-    EventType.NodeSession,
-    EventType.RunPaused,
-    EventType.RunResumed,
-    EventType.RunFinished,
-  ]);
-
   // Inputs and resolved dependencies.
   readonly #context: ExecutionContext;
   readonly #graph: FlowGraph;
   readonly #state: RunState;
-  readonly #getAdapter: (id: Adapter) => CliAdapter;
-  readonly #now: () => number;
-  readonly #validator = new OutputValidator();
+  readonly #invoker: NodeInvoker;
+  readonly #tally: RunTally;
 
-  // The concurrent race: edge signals, in-flight nodes, and pending decisions/answers.
+  /** How each edge of the graph has signaled, and the outcomes approval gates are holding. */
   readonly #signals = new Map<string, EdgeSignal>();
-  readonly #running = new Map<string, AsyncGenerator<MoiraiEvent, NodeOutcome>>();
-  readonly #nexts = new Map<string, Promise<LoopSignal>>();
-  readonly #approvals = new Map<string, Promise<LoopSignal>>();
-  readonly #answers = new Map<string, Promise<LoopSignal>>();
   readonly #pendingOutcomes = new Map<string, SucceededOutcome>();
 
-  // The pauses in force, the resumes that lift them, and the node starts they hold back.
-  readonly #nodePauses = new Map<string, PendingPause>();
-  readonly #resumeWaits = new Map<PendingPause, Promise<LoopSignal>>();
-  readonly #deferredStarts = new Set<string>();
-  readonly #pauseStream: AsyncIterator<PendingPause> | undefined;
-  #runPause: PendingPause | undefined;
-  #pauseWait: Promise<LoopSignal> | undefined;
-
-  // Running tallies and terminal flags; a resumed run carries the ones it had already run up.
-  readonly #elapsedBefore: number;
-  #startedAt = 0;
-  #totalUsd: number;
-  #succeededCount: number;
-  #failed = false;
-  #stopped = false;
+  /** Everything the run is waiting on, and the pauses that hold parts of it back. */
+  readonly #race: SignalRace;
+  readonly #pauses: PauseBook;
 
   constructor(context: ExecutionContext) {
     const { snapshot } = context;
 
     this.#context = context;
     this.#graph = new FlowGraph(context.flow);
-    this.#state =
-      snapshot === undefined
-        ? new RunState(context.flow, { vars: context.vars, input: context.input })
-        : RunState.restore(context.flow, snapshot);
-    this.#getAdapter = context.getAdapter ?? defaultGetAdapter;
-    this.#now = context.now ?? (() => Date.now());
-    this.#pauseStream = context.control?.pauses?.()[Symbol.asyncIterator]();
-    this.#elapsedBefore = snapshot?.totals.ms ?? 0;
-    this.#totalUsd = snapshot?.totals.usd ?? 0;
-    this.#succeededCount = snapshot?.totals.nodes ?? 0;
+    this.#state = !snapshot
+      ? new RunState(context.flow, { vars: context.vars, input: context.input })
+      : RunState.restore(context.flow, snapshot);
+    this.#invoker = new NodeInvoker({ context, graph: this.#graph, state: this.#state });
+    this.#tally = new RunTally({
+      now: context.now ?? (() => Date.now()),
+      signal: context.signal,
+      spent: snapshot?.totals,
+    });
+    this.#race = new SignalRace(context.clarify?.watchQuestions());
+    this.#pauses = new PauseBook(context.control?.watchPauses?.());
 
     for (const [edgeId, signal] of Object.entries(snapshot?.signals ?? {})) {
       this.#signals.set(edgeId, signal);
     }
 
-    this.#watchPauses();
+    this.#pauses.watch();
   }
 
   /**
@@ -184,38 +85,12 @@ export class Scheduler {
    */
   static async *execute(context: ExecutionContext): AsyncGenerator<MoiraiEvent, RunResult> {
     const scheduler = new Scheduler(context);
+    const recorder = new RunRecorder({
+      openStore: context.openStore,
+      takeSnapshot: () => scheduler.#snapshot(),
+    });
 
-    return yield* scheduler.#record(scheduler.#run());
-  }
-
-  /**
-   * Mirror a run into its store on the way out: each event is logged before the caller sees it, and
-   * the ones that leave the run in a new state are followed by a checkpoint.
-   */
-  async *#record(
-    events: AsyncGenerator<MoiraiEvent, RunResult>,
-  ): AsyncGenerator<MoiraiEvent, RunResult> {
-    const store = await this.#context.openStore?.();
-
-    if (store === undefined) return yield* events;
-
-    try {
-      let step = await events.next();
-
-      while (!step.done) {
-        await store.append(step.value);
-
-        if (Scheduler.#CHECKPOINTED_EVENTS.has(step.value.type)) await store.save(this.#snapshot());
-
-        yield step.value;
-
-        step = await events.next();
-      }
-
-      return step.value;
-    } finally {
-      await store.close();
-    }
+    return yield* recorder.record(scheduler.#run());
   }
 
   /** The run as it stands: what a resumed run is rebuilt from. */
@@ -225,82 +100,46 @@ export class Scheduler {
       runId: this.#context.runId,
       flowId: this.#context.flow.id,
       signals: Object.fromEntries(this.#signals),
-      pauses: this.#pauseSnapshots(),
-      totals: {
-        usd: this.#totalUsd,
-        ms: this.#elapsed(),
-        nodes: this.#succeededCount,
-      },
+      pauses: this.#pauses.takeSnapshots(),
+      totals: this.#tally.getTotals(),
       ...this.#state.snapshot(),
     };
   }
 
-  /** The pauses in force, the run-wide one first, as a checkpoint records them. */
-  #pauseSnapshots(): PauseSnapshot[] {
-    const pauses: PauseSnapshot[] = [];
-
-    if (this.#runPause !== undefined) pauses.push({ reason: this.#runPause.reason });
-
-    for (const [nodeId, pause] of this.#nodePauses) pauses.push({ nodeId, reason: pause.reason });
-
-    return pauses;
-  }
-
   /**
-   * Take from a running node's event whatever the run-state has to remember — its session, which a
-   * checkpoint needs while the node is still in flight, not only once it ends.
+   * Run the flow to completion, streaming events and returning the run result. Every wait is
+   * merged into one race; a wait that resolved just as its node was paused is left in its map,
+   * unhandled until the pause lifts, so nothing acts on a held node.
    */
-  #observe(event: MoiraiEvent): void {
-    if (event.type !== EventType.NodeSession) return;
-
-    this.#state.setActiveSession(event.nodeId, event.sessionId);
-  }
-
-  #elapsed(): number {
-    return this.#elapsedBefore + (this.#now() - this.#startedAt);
-  }
-
-  /** Run the flow to completion, streaming events and returning the run result. */
   async *#run(): AsyncGenerator<MoiraiEvent, RunResult> {
-    this.#startedAt = this.#now();
+    this.#tally.start();
 
     yield { type: EventType.RunStarted, runId: this.#context.runId, flowId: this.#context.flow.id };
 
-    const questions = this.#context.clarify?.questions()[Symbol.asyncIterator]();
-    let questionNext = questions !== undefined ? Scheduler.#primeQuestion(questions) : undefined;
-
     try {
-      if (this.#context.snapshot === undefined) {
+      if (!this.#context.snapshot) {
         for (const entryId of this.#graph.entry) yield* this.#beginIteration(entryId);
       } else {
         yield* this.#pickUpCheckpoint();
       }
 
       while (this.#hasPendingWork()) {
-        const waits = [...this.#resumeWaits.values()];
-
-        if (this.#pauseWait) waits.push(this.#pauseWait);
-
-        if (questionNext) waits.push(questionNext);
-
-        for (const [nodeId, wait] of [...this.#approvals, ...this.#answers, ...this.#nexts]) {
-          if (!this.#isPaused(nodeId)) waits.push(wait);
-        }
-
+        const waits = [
+          ...this.#pauses.collectWaits(),
+          ...this.#race.collectWaits((nodeId) => this.#pauses.isPaused(nodeId)),
+        ];
         const signal = await Promise.race(waits);
 
-        // A wait that resolved just as its node was paused stays in its map, unhandled until the
-        // pause lifts, so nothing acts on a held node.
-        if ('nodeId' in signal && this.#isPaused(signal.nodeId)) continue;
+        if ('nodeId' in signal && this.#pauses.isPaused(signal.nodeId)) continue;
 
         switch (signal.kind) {
           case SignalKind.Pause: {
-            if (signal.pending === null) {
-              this.#pauseWait = undefined;
+            if (!signal.pending) {
+              this.#pauses.stopWatching();
               continue;
             }
 
-            this.#watchPauses();
+            this.#pauses.watch();
 
             yield {
               type: EventType.RunPaused,
@@ -316,17 +155,17 @@ export class Scheduler {
           }
 
           case SignalKind.Question: {
-            if (signal.pending === null || questions === undefined) {
-              questionNext = undefined;
+            if (!signal.pending) {
+              this.#race.stopQuestions();
             } else {
-              questionNext = Scheduler.#primeQuestion(questions);
+              this.#race.watchQuestions();
               yield* this.#onQuestion(signal.pending);
             }
             continue;
           }
 
           case SignalKind.Answer: {
-            this.#answers.delete(signal.nodeId);
+            this.#race.forgetAnswer(signal.nodeId);
             this.#state.setAnswer(signal.nodeId, signal.value);
             signal.pending.respond(signal.value);
             yield this.#state.enter(signal.nodeId, NodeState.Running);
@@ -334,22 +173,21 @@ export class Scheduler {
           }
 
           case SignalKind.Approval: {
-            this.#approvals.delete(signal.nodeId);
+            this.#race.forgetApproval(signal.nodeId);
             yield* this.#resolveApproval(signal.nodeId, signal.decision);
             continue;
           }
 
           case SignalKind.Node: {
             if (!signal.step.done) {
-              this.#observe(signal.step.value);
+              this.#state.observe(signal.step.value);
 
               yield signal.step.value;
-              this.#prime(signal.nodeId);
+              this.#race.primeNode(signal.nodeId);
               continue;
             }
 
-            this.#running.delete(signal.nodeId);
-            this.#nexts.delete(signal.nodeId);
+            this.#race.finishNode(signal.nodeId);
             yield* this.#settle(signal.nodeId, signal.step.value);
             continue;
           }
@@ -360,16 +198,12 @@ export class Scheduler {
         }
       }
     } catch (error) {
-      yield { type: EventType.Error, message: Scheduler.#errorMessage(error) };
-      this.#failed = true;
+      yield { type: EventType.Error, message: describeError(error) };
+      this.#tally.fail();
     }
 
-    const status = this.#statusOf();
-    const totals: RunTotals = {
-      usd: this.#totalUsd,
-      ms: this.#elapsed(),
-      nodes: this.#succeededCount,
-    };
+    const status = this.#tally.getStatus();
+    const totals: RunTotals = this.#tally.getTotals();
 
     yield { type: EventType.RunFinished, status, totals };
 
@@ -378,73 +212,17 @@ export class Scheduler {
 
   /** Whether the run still owes work: in-flight nodes, pending decisions, held starts, or pauses. */
   #hasPendingWork(): boolean {
-    return (
-      this.#nexts.size > 0 ||
-      this.#approvals.size > 0 ||
-      this.#answers.size > 0 ||
-      this.#deferredStarts.size > 0 ||
-      this.#resumeWaits.size > 0
-    );
-  }
-
-  /** Whether a node is held, either by a pause of its own or by one over the whole run. */
-  #isPaused(nodeId: string): boolean {
-    return !!this.#runPause || this.#nodePauses.has(nodeId);
-  }
-
-  /** Pull the next pause off the control channel, holding it as soon as it is raised. */
-  #watchPauses(): void {
-    const stream = this.#pauseStream;
-
-    if (stream === undefined) return;
-
-    this.#pauseWait = stream.next().then(
-      (result): LoopSignal => {
-        const pending = result.done === true ? null : result.value;
-
-        if (pending) this.#hold(pending);
-
-        return { kind: SignalKind.Pause, pending };
-      },
-      (): LoopSignal => ({ kind: SignalKind.Pause, pending: null }),
-    );
-  }
-
-  /** Record a raised pause and wait for the resume that lifts it, tagged for the race. */
-  #hold(pause: PendingPause): void {
-    if (pause.nodeId === undefined) {
-      this.#runPause = pause;
-    } else {
-      this.#nodePauses.set(pause.nodeId, pause);
-    }
-
-    this.#resumeWaits.set(
-      pause,
-      pause.resumed.then(
-        (reason): LoopSignal => ({ kind: SignalKind.Resume, pause, reason }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Resume,
-          pause,
-          reason: Scheduler.#errorMessage(error),
-        }),
-      ),
-    );
+    return this.#race.hasPending() || this.#pauses.hasPending();
   }
 
   /** Lift a pause: drop it, announce the resume, and release the starts it no longer holds back. */
   *#lift(pause: PendingPause, reason: string): Generator<MoiraiEvent> {
-    this.#resumeWaits.delete(pause);
-
-    if (pause.nodeId === undefined) {
-      this.#runPause = undefined;
-    } else if (this.#nodePauses.get(pause.nodeId) === pause) {
-      this.#nodePauses.delete(pause.nodeId);
-    }
+    this.#pauses.release(pause);
 
     yield { type: EventType.RunResumed, nodeId: pause.nodeId, reason };
 
-    if (this.#halted()) {
-      this.#deferredStarts.clear();
+    if (this.#tally.isHalted()) {
+      this.#pauses.clearDeferredStarts();
       return;
     }
 
@@ -453,13 +231,7 @@ export class Scheduler {
 
   /** Begin the nodes no pause holds back any more, in the order they became ready. */
   *#releaseDeferredStarts(): Generator<MoiraiEvent> {
-    for (const nodeId of this.#deferredStarts) {
-      if (this.#isPaused(nodeId)) continue;
-
-      this.#deferredStarts.delete(nodeId);
-
-      yield* this.#begin(nodeId);
-    }
+    for (const nodeId of this.#pauses.takeReleasableStarts()) yield* this.#begin(nodeId);
   }
 
   /**
@@ -468,7 +240,7 @@ export class Scheduler {
    */
   *#pickUpCheckpoint(): Generator<MoiraiEvent> {
     for (const [nodeId, node] of this.#graph.nodes) {
-      const state = this.#state.stateOf(nodeId);
+      const state = this.#state.getState(nodeId);
 
       if (
         state === NodeState.Running ||
@@ -480,7 +252,7 @@ export class Scheduler {
       }
 
       if (state === NodeState.AwaitingApproval) {
-        const output = this.#state.outputOf(nodeId) ?? null;
+        const output = this.#state.getOutput(nodeId) ?? null;
 
         yield* this.#requestApproval(nodeId, node, { ok: true, output, usd: 0 });
         continue;
@@ -511,71 +283,48 @@ export class Scheduler {
    * already over — canceled before it was even started, or failed elsewhere — starts nothing.
    */
   *#begin(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#tally.isHalted()) return;
 
-    if (this.#isPaused(nodeId)) {
-      if (this.#deferredStarts.has(nodeId)) return;
+    if (this.#pauses.isPaused(nodeId)) {
+      if (this.#pauses.deferStart(nodeId)) yield this.#state.enter(nodeId, NodeState.Ready);
 
-      this.#deferredStarts.add(nodeId);
-
-      yield this.#state.enter(nodeId, NodeState.Ready);
       return;
     }
 
-    this.#running.set(nodeId, this.#runNode(nodeId));
-    this.#prime(nodeId);
+    this.#race.startNode(nodeId, this.#invoker.run(nodeId));
 
     yield this.#state.enter(nodeId, NodeState.Running);
-  }
-
-  /** Schedule the next event of a running node, tagging the result so a race can be attributed. */
-  #prime(nodeId: string): void {
-    const generator = this.#running.get(nodeId);
-
-    if (generator === undefined) return;
-
-    this.#nexts.set(
-      nodeId,
-      generator.next().then(
-        (step): LoopSignal => ({ kind: SignalKind.Node, nodeId, step }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Node,
-          nodeId,
-          step: { done: true, value: { ok: false, message: Scheduler.#errorMessage(error) } },
-        }),
-      ),
-    );
   }
 
   /** Handle a finished node: record its result, then route onward or pause for an approval. */
   *#settle(nodeId: string, outcome: NodeOutcome): Generator<MoiraiEvent> {
     if (!outcome.ok) {
-      if (outcome.message !== undefined) {
+      if (outcome.message) {
         yield { type: EventType.Error, nodeId, message: outcome.message };
       }
 
       yield this.#state.enter(nodeId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
     this.#state.setOutput(nodeId, outcome.output);
-    this.#totalUsd += outcome.usd;
+    this.#tally.addCost(outcome.usd);
 
     const node = this.#graph.nodes.get(nodeId);
 
-    if (node === undefined) return;
+    if (!node) return;
 
     if (node.approval?.required === true) {
       yield* this.#requestApproval(nodeId, node, outcome);
       return;
     }
 
-    this.#succeededCount++;
+    this.#tally.countSucceeded();
 
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
-    if (this.#halted()) return;
+    if (this.#tally.isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
   }
@@ -588,14 +337,14 @@ export class Scheduler {
   ): Generator<MoiraiEvent> {
     const control = this.#context.control;
 
-    if (control === undefined) {
+    if (!control) {
       yield {
         type: EventType.Error,
         nodeId,
         message: `Node "${nodeId}" requires approval but no run control was provided.`,
       };
       yield this.#state.enter(nodeId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
@@ -605,16 +354,9 @@ export class Scheduler {
     yield { type: EventType.NodeApprovalRequest, nodeId, message, output: outcome.output };
 
     this.#pendingOutcomes.set(nodeId, outcome);
-    this.#approvals.set(
+    this.#race.expectApproval(
       nodeId,
-      control.requestApproval({ nodeId, message, output: outcome.output }).then(
-        (decision): LoopSignal => ({ kind: SignalKind.Approval, nodeId, decision }),
-        (error: unknown): LoopSignal => ({
-          kind: SignalKind.Approval,
-          nodeId,
-          decision: { approved: false, reason: Scheduler.#errorMessage(error) },
-        }),
-      ),
+      control.requestApproval({ nodeId, message, output: outcome.output }),
     );
   }
 
@@ -625,30 +367,30 @@ export class Scheduler {
 
     this.#pendingOutcomes.delete(nodeId);
 
-    if (outcome === undefined || node === undefined) return;
+    if (!outcome || !node) return;
 
-    this.#succeededCount++;
+    this.#tally.countSucceeded();
 
     yield this.#state.enter(nodeId, NodeState.Succeeded);
 
     if (decision.approved) {
-      if (this.#halted()) return;
+      if (this.#tally.isHalted()) return;
 
       yield* this.#signalOutgoing(nodeId, (edge) => this.#decideSignal(node, edge, outcome));
       return;
     }
 
     const onReject = node.approval?.onReject ?? '';
-    const rejectEdge = (this.#graph.outgoing.get(nodeId) ?? []).find(
+    const rejectEdge = (this.#graph.outgoingEdges.get(nodeId) ?? []).find(
       (edge) => edge.id === onReject,
     );
 
-    if (rejectEdge === undefined) {
-      this.#stopped = true;
+    if (!rejectEdge) {
+      this.#tally.stop();
       return;
     }
 
-    if (this.#halted()) return;
+    if (this.#tally.isHalted()) return;
 
     yield* this.#signalOutgoing(nodeId, (edge) =>
       edge.id === rejectEdge.id ? EdgeSignal.Fire : EdgeSignal.Skip,
@@ -660,7 +402,7 @@ export class Scheduler {
     const { nodeId, prompt, options, allowFreeform } = pending.question;
     const control = this.#context.control;
 
-    if (control === undefined) {
+    if (!control) {
       pending.respond(null);
       return;
     }
@@ -668,18 +410,12 @@ export class Scheduler {
     yield this.#state.enter(nodeId, NodeState.AwaitingInput);
     yield { type: EventType.NodeQuestion, nodeId, prompt, options, allowFreeform };
 
-    this.#answers.set(
-      nodeId,
-      control.requestAnswer(pending.question).then(
-        (value): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value }),
-        (): LoopSignal => ({ kind: SignalKind.Answer, nodeId, pending, value: null }),
-      ),
-    );
+    this.#race.expectAnswer(nodeId, pending, control.requestAnswer(pending.question));
   }
 
   /** Assign a signal to every outgoing edge, then let each target react to it. */
   *#signalOutgoing(sourceId: string, decide: (edge: Edge) => EdgeSignal): Generator<MoiraiEvent> {
-    const edges = this.#graph.outgoing.get(sourceId) ?? [];
+    const edges = this.#graph.outgoingEdges.get(sourceId) ?? [];
 
     for (const edge of edges) this.#signals.set(edge.id, decide(edge));
 
@@ -693,7 +429,10 @@ export class Scheduler {
     }
 
     if (edge.kind === EdgeKind.Conditional) {
-      const holds = evaluateCondition(edge.when ?? '', this.#state.conditionContext(node.id));
+      const holds = ConditionEvaluator.evaluate(
+        edge.when ?? '',
+        this.#state.conditionContext(node.id),
+      );
       return holds ? EdgeSignal.Fire : EdgeSignal.Skip;
     }
 
@@ -711,17 +450,17 @@ export class Scheduler {
 
   /** Start or skip a node once all its forward incoming edges have signaled (the wait-all join). */
   *#maybeBeginForward(nodeId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#tally.isHalted()) return;
 
-    if (this.#state.stateOf(nodeId) !== NodeState.Pending) return;
+    if (this.#state.getState(nodeId) !== NodeState.Pending) return;
 
-    const incoming = this.#graph.forwardIncoming(nodeId);
+    const incomingEdges = this.#graph.forwardIncoming(nodeId);
 
-    if (incoming.length === 0) return;
+    if (incomingEdges.length === 0) return;
 
-    if (!incoming.every((edge) => this.#signals.has(edge.id))) return;
+    if (!incomingEdges.every((edge) => this.#signals.has(edge.id))) return;
 
-    const fires = incoming.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
+    const fires = incomingEdges.some((edge) => this.#signals.get(edge.id) === EdgeSignal.Fire);
 
     yield* fires ? this.#beginIteration(nodeId) : this.#skip(nodeId);
   }
@@ -734,9 +473,9 @@ export class Scheduler {
 
   /** Re-run a loop header once all its back-edges have signaled and at least one fires. */
   *#maybeReArm(headerId: string): Generator<MoiraiEvent> {
-    if (this.#halted()) return;
+    if (this.#tally.isHalted()) return;
 
-    const backEdges = (this.#graph.incoming.get(headerId) ?? []).filter((edge) =>
+    const backEdges = (this.#graph.incomingEdges.get(headerId) ?? []).filter((edge) =>
       this.#graph.backEdgeIds.has(edge.id),
     );
 
@@ -746,18 +485,18 @@ export class Scheduler {
 
     const node = this.#graph.nodes.get(headerId);
 
-    if (node === undefined) return;
+    if (!node) return;
 
     const maxIterations = node.guards?.maxIterations ?? this.#context.flow.settings.maxIterations;
 
-    if (this.#state.iterationOf(headerId) >= maxIterations) {
+    if (this.#state.getIteration(headerId) >= maxIterations) {
       yield {
         type: EventType.Error,
         nodeId: headerId,
         message: `Loop guard: node "${headerId}" exceeded ${maxIterations} iterations.`,
       };
       yield this.#state.enter(headerId, NodeState.Failed);
-      this.#failed = true;
+      this.#tally.fail();
       return;
     }
 
@@ -780,153 +519,5 @@ export class Scheduler {
     for (const edge of this.#graph.edges.values()) {
       if (body.has(edge.from)) this.#signals.delete(edge.id);
     }
-  }
-
-  /** Run one node through its agent's adapter; unsupported node types are not yet executable. */
-  async *#runNode(nodeId: string): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const node = this.#graph.nodes.get(nodeId);
-
-    if (node === undefined) return { ok: false, message: `Unknown node "${nodeId}".` };
-
-    if (node.type === NodeType.Agent) {
-      return yield* this.#runAgent(node, buildInvocationRequest(node, this.#buildContext(node)));
-    }
-
-    if (node.type === NodeType.Router) return yield* this.#runRouter(node);
-
-    throw new ExecutionError(`Node type "${node.type}" is not yet supported by the scheduler.`);
-  }
-
-  /** Drive an agent or router invocation through its adapter, validating the output against schema. */
-  async *#runAgent(
-    node: AgentNode | RouterNode,
-    request: InvocationRequest,
-  ): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const agentId = agentIdOf(node, this.#context.config);
-    const agent = this.#context.agents.get(agentId);
-
-    if (agent === undefined) {
-      return {
-        ok: false,
-        message: `Node "${node.id}" references undefined agent "${agentId}".`,
-      };
-    }
-
-    const summary = yield* this.#getAdapter(agent.adapter).run(node.id, request, {
-      resolve: { binPathOverride: agent.binPath ?? this.#context.config.claude.binPath },
-      spawn: this.#context.spawn,
-      signal: this.#context.signal,
-    });
-
-    if (summary.sessionId !== undefined) this.#state.setActiveSession(node.id, summary.sessionId);
-
-    if (summary.isError) return { ok: false };
-
-    const output = summary.output ?? null;
-    const errors = this.#validator.validate(node.outputSchema, output);
-
-    if (errors.length > 0) {
-      return {
-        ok: false,
-        message: `Node "${node.id}" output failed schema validation: ${errors.join('; ')}`,
-      };
-    }
-
-    return { ok: true, output, usd: summary.usd ?? 0 };
-  }
-
-  /** Run a router node and read its chosen successors out of the structured output. */
-  async *#runRouter(node: RouterNode): AsyncGenerator<MoiraiEvent, NodeOutcome> {
-    const outcome = yield* this.#runAgent(
-      node,
-      buildRouterInvocationRequest(node, this.#buildContext(node)),
-    );
-
-    if (!outcome.ok) return outcome;
-
-    return { ...outcome, routerNext: Scheduler.#extractRouterNext(outcome.output, node) };
-  }
-
-  /**
-   * The session a node is to continue: the one it was interrupted in when it is being re-entered,
-   * or its last one when the node keeps its context. A node that simply runs again — the usual
-   * case, and every iteration of a loop — continues nothing.
-   */
-  #sessionIdFor(node: AgentNode | RouterNode): string | undefined {
-    const active = this.#state.activeSessionOf(node.id);
-
-    if (active !== undefined) return active;
-
-    if (node.type !== NodeType.Agent || !node.keepContext) return undefined;
-
-    return this.#state.lastSessionOf(node.id);
-  }
-
-  #buildContext(node: AgentNode | RouterNode): InvocationBuildContext {
-    return {
-      agents: this.#context.agents,
-      tools: this.#context.tools,
-      config: this.#context.config,
-      template: this.#state.templateContext(),
-      sessionId: this.#sessionIdFor(node),
-      addDirs: this.#context.addDirs,
-      clarify: this.#context.clarifyLaunch,
-    };
-  }
-
-  #halted(): boolean {
-    return this.#failed || this.#stopped || this.#context.signal?.aborted === true;
-  }
-
-  #statusOf(): RunStatus {
-    if (this.#context.signal?.aborted === true) return RunStatus.Canceled;
-
-    if (this.#failed) return RunStatus.Failed;
-
-    if (this.#stopped) return RunStatus.Canceled;
-
-    return RunStatus.Succeeded;
-  }
-
-  /** Pull the next question from the bridge, tagged for the race (`null` once the stream ends). */
-  static #primeQuestion(questions: AsyncIterator<PendingQuestion>): Promise<LoopSignal> {
-    return questions.next().then(
-      (result): LoopSignal => ({
-        kind: SignalKind.Question,
-        pending: result.done === true ? null : result.value,
-      }),
-      (): LoopSignal => ({ kind: SignalKind.Question, pending: null }),
-    );
-  }
-
-  /** Validate and extract a router's `next` choice: string ids drawn from the node's candidates. */
-  static #extractRouterNext(output: JsonValue, node: RouterNode): string[] {
-    if (output === null || typeof output !== 'object' || Array.isArray(output)) {
-      throw new ExecutionError(`Router "${node.id}" must output an object with a "next" array.`);
-    }
-
-    const next = output.next;
-
-    if (!Array.isArray(next)) {
-      throw new ExecutionError(`Router "${node.id}" output is missing a "next" array.`);
-    }
-
-    const targets: string[] = [];
-
-    for (const value of next) {
-      if (typeof value !== 'string' || !node.candidates.includes(value)) {
-        throw new ExecutionError(
-          `Router "${node.id}" chose ${JSON.stringify(value)}, not a candidate.`,
-        );
-      }
-
-      targets.push(value);
-    }
-
-    return targets;
-  }
-
-  static #errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
   }
 }

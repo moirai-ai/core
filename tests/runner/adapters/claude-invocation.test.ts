@@ -1,11 +1,11 @@
 import { Effort, PermissionMode } from '../../../src/agents/model.js';
 import { SystemPromptMode } from '../../../src/flows/model.js';
 import { SessionMode } from '../../../src/runner/adapter.js';
-import { buildClaudeInvocation } from '../../../src/runner/adapters/claude.js';
+import { claudeAdapter } from '../../../src/runner/adapters/claude.js';
 
 describe('buildClaudeInvocation', () => {
   it('builds a minimal invocation with the prompt on stdin', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'do the thing',
       permissionMode: PermissionMode.Default,
     });
@@ -22,7 +22,7 @@ describe('buildClaudeInvocation', () => {
   });
 
   it('maps model, effort, tools, mcp, schema, guards, add-dirs, and resume', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'p',
       permissionMode: PermissionMode.AcceptEdits,
       model: 'opus',
@@ -68,7 +68,7 @@ describe('buildClaudeInvocation', () => {
   });
 
   it('turns session persistence off when the run cannot be resumed', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'p',
       permissionMode: PermissionMode.Default,
       session: { mode: SessionMode.Fresh, persist: false },
@@ -79,7 +79,7 @@ describe('buildClaudeInvocation', () => {
   });
 
   it('keeps sessions persisted when the run can be resumed', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'p',
       permissionMode: PermissionMode.Default,
       session: { mode: SessionMode.Fresh, persist: true },
@@ -89,7 +89,7 @@ describe('buildClaudeInvocation', () => {
   });
 
   it('uses --system-prompt for replace mode', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'p',
       permissionMode: PermissionMode.Default,
       systemPrompt: { mode: SystemPromptMode.Replace, text: 'you are X' },
@@ -100,7 +100,7 @@ describe('buildClaudeInvocation', () => {
   });
 
   it('appends an ultrathink trigger when thinking is on', () => {
-    const spec = buildClaudeInvocation({
+    const spec = claudeAdapter.buildInvocation({
       prompt: 'solve',
       permissionMode: PermissionMode.Default,
       thinking: true,

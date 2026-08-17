@@ -1,5 +1,5 @@
 import { type AgentDefinition } from '../agents/model.js';
-import { agentIdOf } from '../agents/resolve.js';
+import { resolveAgentId } from '../agents/resolve.js';
 import { type MoiraiConfig } from '../config/model.js';
 import { MoiraiError } from '../error.js';
 import { type AgentNode, type NodeGuards, type RouterNode } from '../flows/model.js';
@@ -17,9 +17,6 @@ import {
   type ToolDefinition,
 } from '../tools/index.js';
 
-/** Thrown when a node cannot be turned into a runnable invocation (e.g. its agent is undefined). */
-export class InvocationError extends MoiraiError {}
-
 /** How to launch the `moirai-ask` MCP bridge for a node with `interaction.clarify`. */
 export interface ClarifyLaunch {
   /** The unix socket the bridge server (`moirai-ask`) connects back to, via `MOIRAI_IPC`. */
@@ -27,10 +24,6 @@ export interface ClarifyLaunch {
   command: string;
   args: readonly string[];
 }
-
-/** The MCP server name and tool the clarify bridge exposes. */
-const CLARIFY_SERVER = 'moirai';
-const CLARIFY_TOOL = `mcp__${CLARIFY_SERVER}__ask_user`;
 
 /** Everything the caller needs to turn a node into an invocation: registries, config, run-state. */
 export interface InvocationBuildContext {
@@ -47,6 +40,13 @@ export interface InvocationBuildContext {
   clarify?: ClarifyLaunch;
 }
 
+/** Thrown when a node cannot be turned into a runnable invocation (e.g. its agent is undefined). */
+export class InvocationError extends MoiraiError {}
+
+/** The MCP server name and tool the clarify bridge exposes. */
+const CLARIFY_SERVER = 'moirai';
+const CLARIFY_TOOL = `mcp__${CLARIFY_SERVER}__ask_user`;
+
 /**
  * Assemble the {@link InvocationRequest} for an agent node: template its prompt against run-state,
  * resolve its attached tools into `allowedTools` plus an `mcpConfig`, and fold in the model and
@@ -57,10 +57,10 @@ export function buildInvocationRequest(
   node: AgentNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agentId = agentIdOf(node, context.config);
+  const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
-  if (agent === undefined) {
+  if (!agent) {
     throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
@@ -68,7 +68,7 @@ export function buildInvocationRequest(
   const allowedTools = [...attached.allowedTools];
   const mcpServers: Record<string, McpServerConfig> = { ...attached.mcpConfig?.mcpServers };
 
-  if (node.interaction?.clarify === true && context.clarify !== undefined) {
+  if (node.interaction?.clarify && context.clarify) {
     allowedTools.push(CLARIFY_TOOL);
     mcpServers[CLARIFY_SERVER] = {
       type: McpTransport.Stdio,
@@ -86,9 +86,9 @@ export function buildInvocationRequest(
     outputSchema: node.outputSchema,
   };
 
-  if (node.thinking !== undefined) request.thinking = node.thinking;
+  if (node.thinking) request.thinking = node.thinking;
 
-  if (node.systemPrompt !== undefined) request.systemPrompt = node.systemPrompt;
+  if (node.systemPrompt) request.systemPrompt = node.systemPrompt;
 
   if (allowedTools.length > 0) request.allowedTools = allowedTools;
 
@@ -98,9 +98,9 @@ export function buildInvocationRequest(
 
   const guards = toInvocationGuards(node.guards);
 
-  if (guards !== undefined) request.guards = guards;
+  if (guards) request.guards = guards;
 
-  if (context.addDirs !== undefined && context.addDirs.length > 0) {
+  if (context.addDirs?.length) {
     request.addDirs = [...context.addDirs];
   }
 
@@ -117,10 +117,10 @@ export function buildRouterInvocationRequest(
   node: RouterNode,
   context: InvocationBuildContext,
 ): InvocationRequest {
-  const agentId = agentIdOf(node, context.config);
+  const agentId = resolveAgentId(node, context.config);
   const agent = context.agents.get(agentId);
 
-  if (agent === undefined) {
+  if (!agent) {
     throw new InvocationError(`Node "${node.id}" references undefined agent "${agentId}".`);
   }
 
@@ -135,9 +135,9 @@ export function buildRouterInvocationRequest(
 
   const guards = toInvocationGuards(node.guards);
 
-  if (guards !== undefined) request.guards = guards;
+  if (guards) request.guards = guards;
 
-  if (context.addDirs !== undefined && context.addDirs.length > 0) {
+  if (context.addDirs?.length) {
     request.addDirs = [...context.addDirs];
   }
 
@@ -152,18 +152,18 @@ export function buildRouterInvocationRequest(
  */
 function toSessionRequest(context: InvocationBuildContext): SessionRequest {
   const session: SessionRequest = {
-    mode: context.sessionId === undefined ? SessionMode.Fresh : SessionMode.Resume,
+    mode: !context.sessionId ? SessionMode.Fresh : SessionMode.Resume,
     persist: context.config.resume.enabled,
   };
 
-  if (context.sessionId !== undefined) session.id = context.sessionId;
+  if (context.sessionId) session.id = context.sessionId;
 
   return session;
 }
 
 /** Narrow node guards to the subset the CLI enforces per run; returns undefined when none apply. */
 function toInvocationGuards(guards?: NodeGuards): InvocationGuards | undefined {
-  if (guards === undefined) return undefined;
+  if (!guards) return undefined;
 
   const result: InvocationGuards = {};
 

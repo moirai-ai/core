@@ -5,6 +5,36 @@ import { EFFORT_SCHEMA } from '../agents/model.js';
 /** A JSON Schema document, kept structurally loose at the type level. */
 export type JsonSchema = Record<string, unknown>;
 
+/** One problem found in a flow, addressed to the node or edge that carries it. */
+export interface FlowIssue {
+  code: FlowIssueCode;
+  message: string;
+  nodeId?: string;
+  edgeId?: string;
+}
+
+export type NodeApproval = z.infer<typeof NODE_APPROVAL_SCHEMA>;
+
+export type NodeGuards = z.infer<typeof NODE_GUARDS_SCHEMA>;
+
+export type SystemPrompt = z.infer<typeof SYSTEM_PROMPT_SCHEMA>;
+
+export type AgentNode = z.infer<typeof AGENT_NODE_SCHEMA>;
+
+export type ScriptNode = z.infer<typeof SCRIPT_NODE_SCHEMA>;
+
+export type RouterNode = z.infer<typeof ROUTER_NODE_SCHEMA>;
+
+export type UserInputNode = z.infer<typeof USER_INPUT_NODE_SCHEMA>;
+
+export type FlowNode = z.infer<typeof FLOW_NODE_SCHEMA>;
+
+export type Edge = z.infer<typeof EDGE_SCHEMA>;
+
+export type FlowSettings = z.infer<typeof FLOW_SETTINGS_SCHEMA>;
+
+export type Flow = z.infer<typeof FLOW_SCHEMA>;
+
 /** A JSON-Schema-shaped value (structure validated where it is used). */
 export const JSON_SCHEMA_SCHEMA = z.record(z.string(), z.unknown());
 
@@ -47,14 +77,6 @@ export enum FlowIssueCode {
   UnknownReferenceVariable = 'unknownReferenceVariable',
 }
 
-/** One problem found in a flow, addressed to the node or edge that carries it. */
-export interface FlowIssue {
-  code: FlowIssueCode;
-  message: string;
-  nodeId?: string;
-  edgeId?: string;
-}
-
 /** The built-in action a rejected approval can take (otherwise an edge id). */
 export enum ApprovalReject {
   Stop = 'stop',
@@ -67,7 +89,6 @@ export const NODE_APPROVAL_SCHEMA = z.strictObject({
   /** `stop` halts the run; any other value is an edge id to follow on rejection. */
   onReject: z.string().default(ApprovalReject.Stop),
 });
-export type NodeApproval = z.infer<typeof NODE_APPROVAL_SCHEMA>;
 
 /** Optional per-node execution limits. */
 export const NODE_GUARDS_SCHEMA = z.strictObject({
@@ -76,14 +97,12 @@ export const NODE_GUARDS_SCHEMA = z.strictObject({
   maxBudgetUsd: z.number().optional(),
   maxTurns: z.number().optional(),
 });
-export type NodeGuards = z.infer<typeof NODE_GUARDS_SCHEMA>;
 
 /** How a node's system prompt is applied. */
 export const SYSTEM_PROMPT_SCHEMA = z.strictObject({
   mode: z.enum(SystemPromptMode),
   text: z.string(),
 });
-export type SystemPrompt = z.infer<typeof SYSTEM_PROMPT_SCHEMA>;
 
 /** Fields shared by every node type. */
 const baseNodeShape = {
@@ -116,7 +135,6 @@ export const AGENT_NODE_SCHEMA = z.strictObject({
   keepContext: z.boolean().default(false),
   interaction: z.strictObject({ clarify: z.boolean().optional() }).optional(),
 });
-export type AgentNode = z.infer<typeof AGENT_NODE_SCHEMA>;
 
 /** A deterministic node that runs an external script (no LLM). */
 export const SCRIPT_NODE_SCHEMA = z.strictObject({
@@ -128,7 +146,6 @@ export const SCRIPT_NODE_SCHEMA = z.strictObject({
   /** Templated value serialized to the script's stdin as JSON. */
   input: z.string().optional(),
 });
-export type ScriptNode = z.infer<typeof SCRIPT_NODE_SCHEMA>;
 
 /** An LLM-backed node that chooses the next node(s) to run. */
 export const ROUTER_NODE_SCHEMA = z.strictObject({
@@ -140,7 +157,6 @@ export const ROUTER_NODE_SCHEMA = z.strictObject({
   /** Candidate successor node ids the router may choose from. */
   candidates: z.array(z.string()),
 });
-export type RouterNode = z.infer<typeof ROUTER_NODE_SCHEMA>;
 
 /** A node that collects input directly from the user. */
 export const USER_INPUT_NODE_SCHEMA = z.strictObject({
@@ -150,7 +166,6 @@ export const USER_INPUT_NODE_SCHEMA = z.strictObject({
   options: z.array(z.string()).optional(),
   allowFreeform: z.boolean().optional(),
 });
-export type UserInputNode = z.infer<typeof USER_INPUT_NODE_SCHEMA>;
 
 export const FLOW_NODE_SCHEMA = z.discriminatedUnion('type', [
   AGENT_NODE_SCHEMA,
@@ -158,7 +173,6 @@ export const FLOW_NODE_SCHEMA = z.discriminatedUnion('type', [
   ROUTER_NODE_SCHEMA,
   USER_INPUT_NODE_SCHEMA,
 ]);
-export type FlowNode = z.infer<typeof FLOW_NODE_SCHEMA>;
 
 /** A connection between two nodes. */
 export const EDGE_SCHEMA = z
@@ -172,7 +186,7 @@ export const EDGE_SCHEMA = z
     label: z.string().optional(),
   })
   .superRefine((edge, ctx) => {
-    if (edge.kind === EdgeKind.Conditional && edge.when === undefined) {
+    if (edge.kind === EdgeKind.Conditional && !edge.when) {
       ctx.addIssue({
         code: 'custom',
         path: ['when'],
@@ -180,7 +194,6 @@ export const EDGE_SCHEMA = z
       });
     }
   });
-export type Edge = z.infer<typeof EDGE_SCHEMA>;
 
 /** Flow-wide settings. */
 export const FLOW_SETTINGS_SCHEMA = z
@@ -190,7 +203,6 @@ export const FLOW_SETTINGS_SCHEMA = z
     budgetUsd: z.number().nullable().optional(),
   })
   .prefault({});
-export type FlowSettings = z.infer<typeof FLOW_SETTINGS_SCHEMA>;
 
 /** A workflow graph, read from `.moirai/flows/<flow>.yaml`. */
 export const FLOW_SCHEMA = z.strictObject({
@@ -204,4 +216,3 @@ export const FLOW_SCHEMA = z.strictObject({
   nodes: z.array(FLOW_NODE_SCHEMA),
   edges: z.array(EDGE_SCHEMA).default([]),
 });
-export type Flow = z.infer<typeof FLOW_SCHEMA>;

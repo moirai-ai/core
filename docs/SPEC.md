@@ -450,7 +450,7 @@ a run without spawning anything.
 ```ts
 interface Run {
   readonly id: string;
-  events(): AsyncIterable<MoiraiEvent>; // or .on(event, cb)
+  watchEvents(): AsyncIterable<MoiraiEvent>; // or .on(event, cb)
   answer(nodeId: string, value: unknown): void;
   approve(nodeId: string): void;
   reject(nodeId: string, opts?: { reason?: string }): void;
@@ -463,7 +463,9 @@ interface Run {
 
 Internal modules by subsystem: **workspace** (the `.moirai` layers, flows, and runs),
 **config** (schemas + env/vars resolution), **flows** (graph model and validation),
-**scheduler** (executor, run-state, HITL), **routing** (edge conditions + router decisions),
+**scheduler** (the graph walk in `executor`, beside the signal race, pause book, node invoker,
+tally, and recorder it coordinates; plus run-state and HITL), **routing** (edge conditions +
+router decisions),
 **runner** (adapters, claude stream-json), **history** (checkpoints + event log).
 
 ### 12.1 Resuming an interrupted run

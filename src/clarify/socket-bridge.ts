@@ -9,6 +9,10 @@ import {
   type PendingQuestion,
 } from '../scheduler/control.js';
 import { type JsonValue } from '../runs/model.js';
+import { noop } from '../utils/noop.js';
+import { type Wakeup } from '../utils/wakeup.js';
+
+type AskMessage = z.infer<typeof ASK_MESSAGE_SCHEMA>;
 
 /** One `ask_user` line from the `moirai-ask` bridge; tolerant of unknown fields. */
 const ASK_MESSAGE_SCHEMA = z.object({
@@ -29,7 +33,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
 
   readonly #server: Server;
   readonly #queue: PendingQuestion[] = [];
-  #wakeups: (() => void)[] = [];
+  #wakeups: Wakeup[] = [];
   #done = false;
 
   constructor(socketPath: string) {
@@ -51,10 +55,10 @@ export class SocketClarifyBridge implements ClarifyBridge {
     this.#wake();
 
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
-    await unlink(this.socketPath).catch(() => undefined);
+    await unlink(this.socketPath).catch(noop);
   }
 
-  async *questions(): AsyncGenerator<PendingQuestion> {
+  async *watchQuestions(): AsyncGenerator<PendingQuestion> {
     let index = 0;
 
     while (true) {
@@ -79,19 +83,19 @@ export class SocketClarifyBridge implements ClarifyBridge {
 
       let newline = buffer.indexOf('\n');
       while (newline !== -1) {
-        this.#handleLine(buffer.slice(0, newline), socket);
+        this.#enqueueAsk(buffer.slice(0, newline), socket);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf('\n');
       }
     });
   }
 
-  #handleLine(line: string, socket: Socket): void {
-    if (line.trim() === '') return;
+  #enqueueAsk(line: string, socket: Socket): void {
+    if (!line.trim()) return;
 
     const message = SocketClarifyBridge.#parseAsk(line);
 
-    if (message === null) return;
+    if (!message) return;
 
     const question: ClarifyQuestion = {
       nodeId: message.nodeId,
@@ -114,7 +118,7 @@ export class SocketClarifyBridge implements ClarifyBridge {
     for (const resolve of wakeups) resolve();
   }
 
-  static #parseAsk(line: string): z.infer<typeof ASK_MESSAGE_SCHEMA> | null {
+  static #parseAsk(line: string): AskMessage | null {
     let json: unknown;
 
     try {

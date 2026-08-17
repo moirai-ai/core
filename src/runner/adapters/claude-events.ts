@@ -3,31 +3,44 @@ import { z } from 'zod';
 import { EventType, JSON_VALUE_SCHEMA, type MoiraiEvent, type Usage } from '../../runs/model.js';
 import { type RunSummary } from '../adapter.js';
 
+type ToolNames = Map<string, string>;
+
+type ResultLine = z.infer<typeof RESULT_LINE>;
+
 // These schemas parse EXTERNAL `claude` output, so they are deliberately tolerant
 // (`z.object` strips unknown keys) rather than strict.
 
+// The content blocks a message carries.
+
 const TEXT_BLOCK = z.object({ type: z.literal('text'), text: z.string() });
+
 const THINKING_BLOCK = z.object({ type: z.literal('thinking'), thinking: z.string() });
+
 const TOOL_USE_BLOCK = z.object({
   type: z.literal('tool_use'),
   id: z.string(),
   name: z.string(),
   input: JSON_VALUE_SCHEMA.optional(),
 });
+
 const TOOL_RESULT_BLOCK = z.object({
   type: z.literal('tool_result'),
   tool_use_id: z.string(),
   content: JSON_VALUE_SCHEMA.optional(),
 });
 
+// The stream-json lines an invocation writes.
+
 const ASSISTANT_LINE = z.object({
   type: z.literal('assistant'),
   message: z.object({ content: z.array(z.unknown()).default([]) }),
 });
+
 const USER_LINE = z.object({
   type: z.literal('user'),
   message: z.object({ content: z.array(z.unknown()).default([]) }),
 });
+
 const RESULT_LINE = z.object({
   type: z.literal('result'),
   subtype: z.string(),
@@ -40,13 +53,12 @@ const RESULT_LINE = z.object({
   session_id: z.string().optional(),
   is_error: z.boolean().optional(),
 });
+
 const INIT_LINE = z.object({
   type: z.literal('system'),
   subtype: z.literal('init'),
   session_id: z.string().optional(),
 });
-
-type ToolNames = Map<string, string>;
 
 /**
  * Map the NDJSON output of one `claude` invocation into node-scoped {@link MoiraiEvent}s,
@@ -80,7 +92,7 @@ export async function* mapClaudeStream(
     }
 
     const init = INIT_LINE.safeParse(line);
-    if (init.success && init.data.session_id !== undefined) {
+    if (init.success && init.data.session_id) {
       summary.sessionId = init.data.session_id;
 
       yield { type: EventType.NodeSession, nodeId, sessionId: init.data.session_id };
@@ -140,11 +152,7 @@ function* mapUserBlocks(
   }
 }
 
-function* mapResult(
-  nodeId: string,
-  data: z.infer<typeof RESULT_LINE>,
-  summary: RunSummary,
-): Generator<MoiraiEvent> {
+function* mapResult(nodeId: string, data: ResultLine, summary: RunSummary): Generator<MoiraiEvent> {
   summary.isError = data.is_error === true || data.subtype !== 'success';
   summary.output = data.structured_output ?? data.result ?? null;
   summary.usd = data.total_cost_usd;
@@ -172,7 +180,7 @@ function* mapResult(
 }
 
 function toUsage(usage?: { input_tokens?: number; output_tokens?: number }): Usage | undefined {
-  if (usage === undefined) return undefined;
+  if (!usage) return undefined;
 
   return { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens };
 }

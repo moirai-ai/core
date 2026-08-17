@@ -9,6 +9,12 @@ import {
   PERMISSION_MODE_SCHEMA,
 } from '../agents/model.js';
 
+export type EnvConfig = z.infer<typeof ENV_CONFIG_SCHEMA>;
+
+export type VarValue = z.infer<typeof VAR_VALUE_SCHEMA>;
+
+export type MoiraiConfig = z.infer<typeof CONFIG_SCHEMA>;
+
 /** A source of environment values used to resolve `${env:NAME}` references. */
 export enum EnvSource {
   Dotenv = 'dotenv',
@@ -25,11 +31,9 @@ export const ENV_CONFIG_SCHEMA = z
     precedence: z.array(ENV_SOURCE_SCHEMA).default([EnvSource.Dotenv, EnvSource.Process]),
   })
   .prefault({});
-export type EnvConfig = z.infer<typeof ENV_CONFIG_SCHEMA>;
 
 /** A user-declared global variable value. */
 export const VAR_VALUE_SCHEMA = z.union([z.string(), z.number(), z.boolean()]);
-export type VarValue = z.infer<typeof VAR_VALUE_SCHEMA>;
 
 /** Global settings, read from `.moirai/config.yaml`. */
 export const CONFIG_SCHEMA = z.strictObject({
@@ -71,4 +75,3 @@ export const CONFIG_SCHEMA = z.strictObject({
    */
   vars: z.record(z.string(), VAR_VALUE_SCHEMA).default({}),
 });
-export type MoiraiConfig = z.infer<typeof CONFIG_SCHEMA>;

@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
-import { askOverSocket } from '../clarify/ask-client.js';
+import { AskClient } from '../clarify/ask-client.js';
 
 /**
  * The `moirai-ask` MCP bridge. Core injects this stdio server into a clarifying node's
@@ -15,10 +15,11 @@ async function main(): Promise<void> {
   const socketPath = process.env.MOIRAI_IPC;
   const nodeId = process.env.MOIRAI_NODE;
 
-  if (socketPath === undefined || nodeId === undefined) {
+  if (!socketPath || !nodeId) {
     throw new Error('moirai-ask requires the MOIRAI_IPC and MOIRAI_NODE environment variables.');
   }
 
+  const client = new AskClient(socketPath);
   const server = new McpServer({ name: 'moirai', version: '0.0.0' });
 
   server.registerTool(
@@ -32,7 +33,7 @@ async function main(): Promise<void> {
       },
     },
     async ({ prompt, options, allowFreeform }) => {
-      const value = await askOverSocket(socketPath, { nodeId, prompt, options, allowFreeform });
+      const value = await client.ask({ nodeId, prompt, options, allowFreeform });
       const text = typeof value === 'string' ? value : JSON.stringify(value);
 
       return { content: [{ type: 'text', text }] };

@@ -45,7 +45,7 @@ describe('FileRunStore', () => {
     await store.close();
 
     const lines = (
-      await readFile(path.join(FileRunStore.runDirOf(location), 'events.jsonl'), 'utf8')
+      await readFile(path.join(FileRunStore.resolveRunDir(location), 'events.jsonl'), 'utf8')
     )
       .split('\n')
       .filter(Boolean)
@@ -80,7 +80,7 @@ describe('FileRunStore', () => {
     const written = await FileRunStore.read(location);
 
     expect(written.totals).toEqual({ usd: 3, ms: 3, nodes: 3 });
-    expect(await readdir(FileRunStore.runDirOf(location))).toEqual(
+    expect(await readdir(FileRunStore.resolveRunDir(location))).toEqual(
       expect.not.arrayContaining(['state.json.tmp']),
     );
   });
@@ -102,7 +102,7 @@ describe('FileRunStore', () => {
     await second.close();
 
     const events = await readFile(
-      path.join(FileRunStore.runDirOf(location), 'events.jsonl'),
+      path.join(FileRunStore.resolveRunDir(location), 'events.jsonl'),
       'utf8',
     );
 
@@ -118,7 +118,7 @@ describe('FileRunStore', () => {
     const store = await FileRunStore.open(location);
 
     await store.close();
-    await writeFile(path.join(FileRunStore.runDirOf(location), 'state.json'), '{ oops');
+    await writeFile(path.join(FileRunStore.resolveRunDir(location), 'state.json'), '{ oops');
 
     await expect(FileRunStore.read(location)).rejects.toThrow(HistoryError);
   });
@@ -128,7 +128,7 @@ describe('FileRunStore', () => {
 
     await store.close();
     await writeFile(
-      path.join(FileRunStore.runDirOf(location), 'state.json'),
+      path.join(FileRunStore.resolveRunDir(location), 'state.json'),
       JSON.stringify({ ...checkpoint(), version: SNAPSHOT_VERSION + 1 }),
     );
 

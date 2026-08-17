@@ -15,10 +15,6 @@ export interface RunHistoryLocation {
   runId: string;
 }
 
-const HISTORY_DIR = 'history';
-const EVENTS_FILE = 'events.jsonl';
-const STATE_FILE = 'state.json';
-
 /**
  * A {@link RunStore} kept on disk under `<dir>/history/<flowId>/<runId>`: events are appended to
  * `events.jsonl` as they are emitted, and the checkpoint is written to `state.json` through a
@@ -27,12 +23,17 @@ const STATE_FILE = 'state.json';
  * the newest state matters.
  */
 export class FileRunStore implements RunStore {
+  // The layout of a run's history on disk.
+  static readonly #HISTORY_DIR = 'history';
+  static readonly #EVENTS_FILE = 'events.jsonl';
+  static readonly #STATE_FILE = 'state.json';
+
   readonly #runDir: string;
   readonly #events: FileHandle;
 
-  #appends: Promise<void> = Promise.resolve();
-  #pending: RunSnapshot | undefined;
-  #saving: Promise<void> | undefined;
+  #appendChain: Promise<void> = Promise.resolve();
+  #pendingSnapshot: RunSnapshot | undefined;
+  #activeFlush: Promise<void> | undefined;
 
   private constructor(runDir: string, events: FileHandle) {
     this.#runDir = runDir;
@@ -41,16 +42,16 @@ export class FileRunStore implements RunStore {
 
   /** Create the run's history directory and open its event log for appending. */
   static async open(location: RunHistoryLocation): Promise<FileRunStore> {
-    const runDir = FileRunStore.runDirOf(location);
+    const runDir = FileRunStore.resolveRunDir(location);
 
     await mkdir(runDir, { recursive: true });
 
-    return new FileRunStore(runDir, await open(path.join(runDir, EVENTS_FILE), 'a'));
+    return new FileRunStore(runDir, await open(path.join(runDir, FileRunStore.#EVENTS_FILE), 'a'));
   }
 
   /** Read the checkpoint a run was left at, validated against the current snapshot layout. */
   static async read(location: RunHistoryLocation): Promise<RunSnapshot> {
-    const statePath = path.join(FileRunStore.runDirOf(location), STATE_FILE);
+    const statePath = path.join(FileRunStore.resolveRunDir(location), FileRunStore.#STATE_FILE);
     let content: string;
 
     try {
@@ -65,49 +66,49 @@ export class FileRunStore implements RunStore {
   }
 
   /** Where every run of a workspace is kept: `<dir>/history`. */
-  static historyDirOf(dir: string): string {
-    return path.join(dir, HISTORY_DIR);
+  static resolveHistoryDir(dir: string): string {
+    return path.join(dir, FileRunStore.#HISTORY_DIR);
   }
 
   /** Where one run's history is kept: `<dir>/history/<flowId>/<runId>`. */
-  static runDirOf(location: RunHistoryLocation): string {
-    return path.join(FileRunStore.historyDirOf(location.dir), location.flowId, location.runId);
+  static resolveRunDir(location: RunHistoryLocation): string {
+    return path.join(FileRunStore.resolveHistoryDir(location.dir), location.flowId, location.runId);
   }
 
   append(event: MoiraiEvent): Promise<void> {
-    this.#appends = this.#appends.then(async () => {
+    this.#appendChain = this.#appendChain.then(async () => {
       await this.#events.write(`${JSON.stringify(event)}\n`);
     });
 
-    return this.#appends;
+    return this.#appendChain;
   }
 
   save(snapshot: RunSnapshot): Promise<void> {
-    this.#pending = snapshot;
-    this.#saving ??= this.#flush();
+    this.#pendingSnapshot = snapshot;
+    this.#activeFlush ??= this.#flush();
 
-    return this.#saving;
+    return this.#activeFlush;
   }
 
   async close(): Promise<void> {
-    await this.#saving;
-    await this.#appends;
+    await this.#activeFlush;
+    await this.#appendChain;
     await this.#events.close();
   }
 
   /** Write pending checkpoints until none is left, so a burst of saves costs one write. */
   async #flush(): Promise<void> {
-    while (this.#pending !== undefined) {
-      const snapshot = this.#pending;
-      const tempPath = path.join(this.#runDir, `${STATE_FILE}.tmp`);
+    while (this.#pendingSnapshot) {
+      const snapshot = this.#pendingSnapshot;
+      const tempPath = path.join(this.#runDir, `${FileRunStore.#STATE_FILE}.tmp`);
 
-      this.#pending = undefined;
+      this.#pendingSnapshot = undefined;
 
       await writeFile(tempPath, `${JSON.stringify(snapshot, null, 2)}\n`);
-      await rename(tempPath, path.join(this.#runDir, STATE_FILE));
+      await rename(tempPath, path.join(this.#runDir, FileRunStore.#STATE_FILE));
     }
 
-    this.#saving = undefined;
+    this.#activeFlush = undefined;
   }
 
   static #parse(content: string, source: string): unknown {

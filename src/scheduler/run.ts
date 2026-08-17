@@ -7,6 +7,7 @@ import { SocketClarifyBridge } from '../clarify/socket-bridge.js';
 import { NodeType } from '../flows/model.js';
 import { type RunSnapshot } from '../history/model.js';
 import { type JsonValue, type MoiraiEvent } from '../runs/model.js';
+import { type Wakeup } from '../utils/wakeup.js';
 import {
   type ApprovalDecision,
   type ApprovalRequest,
@@ -14,11 +15,12 @@ import {
   type PendingPause,
   type RunControl,
 } from './control.js';
-import { type ExecutionContext, type RunResult, Scheduler } from './executor.js';
+import { type ExecutionContext, type RunResult } from './context.js';
+import { Scheduler } from './executor.js';
 
 /**
  * A single execution of a flow and its public control surface. `start()` drives the executor and
- * resolves with the {@link RunResult}; `events()` streams events to any number of consumers; and
+ * resolves with the {@link RunResult}; `watchEvents()` streams events to any number of consumers; and
  * `approve`/`reject`/`answer`/`pause`/`resume`/`cancel` feed decisions back in. It implements
  * {@link RunControl}, so the executor obtains them through the same object the caller drives — no
  * separate channel.
@@ -41,45 +43,44 @@ export class Run implements RunControl {
   readonly #pauseQueue: PendingPause[] = [];
   #pauseWake: ((result: IteratorResult<PendingPause>) => void) | undefined;
 
-  // The replayable event stream shared with `events()` consumers.
+  // The replayable event stream shared with `watchEvents()` consumers.
   readonly #buffer: MoiraiEvent[] = [];
-  #wakeups: (() => void)[] = [];
+  #wakeups: Wakeup[] = [];
   #closed = false;
 
   constructor(context: ExecutionContext) {
     this.id = context.runId;
     this.#baseContext = context;
 
-    if (context.signal !== undefined) {
+    if (context.signal) {
       context.signal.addEventListener('abort', () => this.cancel(), { once: true });
     }
 
-    if (context.snapshot !== undefined) this.#rehydratePauses(context.snapshot);
+    if (context.snapshot) this.#rehydratePauses(context.snapshot);
   }
 
   /**
-   * Run the flow to completion, streaming its events to `events()` consumers along the way. When
+   * Run the flow to completion, streaming its events to `watchEvents()` consumers along the way. When
    * any node clarifies, a {@link SocketClarifyBridge} is started for the run and torn down at the
-   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller.
+   * end; its socket and the `moirai-ask` launch are threaded to the executor and the caller. An
+   * injected bridge belongs to the caller; a self-managed one is started and closed here.
    */
   async start(): Promise<RunResult> {
-    // An injected bridge is owned by the caller; a self-managed one is started and closed here.
     const owned =
-      this.#baseContext.clarify === undefined && this.#needsClarify()
+      !this.#baseContext.clarify && this.#needsClarify()
         ? new SocketClarifyBridge(this.#socketPath())
         : undefined;
 
-    if (owned !== undefined) await owned.start();
+    if (owned) await owned.start();
 
     const context: ExecutionContext = {
       ...this.#baseContext,
       control: this,
       signal: this.#controller.signal,
       clarify: this.#baseContext.clarify ?? owned,
-      clarifyLaunch:
-        owned === undefined
-          ? this.#baseContext.clarifyLaunch
-          : { socketPath: owned.socketPath, command: process.execPath, args: [Run.#askBinPath()] },
+      clarifyLaunch: !owned
+        ? this.#baseContext.clarifyLaunch
+        : { socketPath: owned.socketPath, command: process.execPath, args: [Run.#askBinPath()] },
     };
 
     try {
@@ -96,12 +97,12 @@ export class Run implements RunControl {
       this.#closed = true;
       this.#wake();
 
-      if (owned !== undefined) await owned.close();
+      if (owned) await owned.close();
     }
   }
 
   /** Stream the run's events; may be consumed by more than one reader, each from the start. */
-  async *events(): AsyncGenerator<MoiraiEvent> {
+  async *watchEvents(): AsyncGenerator<MoiraiEvent> {
     let index = 0;
 
     while (true) {
@@ -131,7 +132,7 @@ export class Run implements RunControl {
   answer(nodeId: string, value: JsonValue): void {
     const resolve = this.#pendingAnswers.get(nodeId);
 
-    if (resolve !== undefined) {
+    if (resolve) {
       this.#pendingAnswers.delete(nodeId);
       resolve(value);
       return;
@@ -155,7 +156,7 @@ export class Run implements RunControl {
 
     this.#pauseWake = undefined;
 
-    if (wake === undefined) {
+    if (!wake) {
       this.#pauseQueue.push(pending);
       return;
     }
@@ -167,7 +168,7 @@ export class Run implements RunControl {
   resume(options: { nodeId?: string; reason?: string } = {}): void {
     const lift = this.#pauseResumes.get(options.nodeId);
 
-    if (lift === undefined) return;
+    if (!lift) return;
 
     this.#pauseResumes.delete(options.nodeId);
     lift(options.reason ?? 'resumed by request');
@@ -177,17 +178,9 @@ export class Run implements RunControl {
   cancel(): void {
     this.#controller.abort();
 
-    for (const [, resolve] of this.#pendingApprovals) {
-      resolve({ approved: false, reason: 'run canceled' });
-    }
-
-    for (const [, resolve] of this.#pendingAnswers) resolve(null);
-
-    for (const [, lift] of this.#pauseResumes) lift('run canceled');
-
-    this.#pendingApprovals.clear();
-    this.#pendingAnswers.clear();
-    this.#pauseResumes.clear();
+    Run.#drain(this.#pendingApprovals, { approved: false, reason: 'run canceled' });
+    Run.#drain(this.#pendingAnswers, null);
+    Run.#drain(this.#pauseResumes, 'run canceled');
   }
 
   /** {@link RunControl}: the executor awaits a decision that `approve`/`reject`/`cancel` resolve. */
@@ -195,7 +188,7 @@ export class Run implements RunControl {
     return new Promise((resolve) => {
       const buffered = this.#bufferedDecisions.get(request.nodeId);
 
-      if (buffered !== undefined) {
+      if (buffered) {
         this.#bufferedDecisions.delete(request.nodeId);
         resolve(buffered);
         return;
@@ -224,13 +217,13 @@ export class Run implements RunControl {
    * {@link RunControl}: the pauses `pause()` raises, handed over in order. Written out rather than
    * as an async generator so that a pause reaches the executor on the tick it is raised.
    */
-  pauses(): AsyncIterable<PendingPause> {
+  watchPauses(): AsyncIterable<PendingPause> {
     return {
       [Symbol.asyncIterator]: () => ({
         next: (): Promise<IteratorResult<PendingPause>> => {
           const pending = this.#pauseQueue.shift();
 
-          if (pending !== undefined) return Promise.resolve({ done: false, value: pending });
+          if (pending) return Promise.resolve({ done: false, value: pending });
 
           return new Promise((resolve) => {
             this.#pauseWake = resolve;
@@ -246,12 +239,12 @@ export class Run implements RunControl {
    * picking a run up after an interruption is the same move as lifting an ordinary pause.
    */
   #rehydratePauses(snapshot: RunSnapshot): void {
-    const runPause = snapshot.pauses.find((pause) => pause.nodeId === undefined);
+    const runPause = snapshot.pauses.find((pause) => !pause.nodeId);
 
     this.pause({ reason: runPause?.reason ?? 'resumed from checkpoint' });
 
     for (const pause of snapshot.pauses) {
-      if (pause.nodeId !== undefined) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
+      if (pause.nodeId) this.pause({ nodeId: pause.nodeId, reason: pause.reason });
     }
   }
 
@@ -268,7 +261,7 @@ export class Run implements RunControl {
   #decide(nodeId: string, decision: ApprovalDecision): void {
     const resolve = this.#pendingApprovals.get(nodeId);
 
-    if (resolve !== undefined) {
+    if (resolve) {
       this.#pendingApprovals.delete(nodeId);
       resolve(decision);
       return;
@@ -292,5 +285,16 @@ export class Run implements RunControl {
   /** Resolve the bundled `moirai-ask` MCP bridge binary, relative to this compiled module. */
   static #askBinPath(): string {
     return fileURLToPath(new URL('../bin/moirai-ask.js', import.meta.url));
+  }
+
+  /**
+   * Settle every waiter of a map with the same value, dropping each as it is settled, so a map
+   * never keeps a resolver that has already been called.
+   */
+  static #drain<Key, Value>(waiters: Map<Key, (value: Value) => void>, value: Value): void {
+    for (const [key, settle] of waiters) {
+      waiters.delete(key);
+      settle(value);
+    }
   }
 }

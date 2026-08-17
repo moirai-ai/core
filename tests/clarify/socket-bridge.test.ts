@@ -11,7 +11,7 @@ function socketPath(): string {
 }
 
 async function firstQuestion(bridge: SocketClarifyBridge): Promise<PendingQuestion> {
-  for await (const pending of bridge.questions()) return pending;
+  for await (const pending of bridge.watchQuestions()) return pending;
 
   throw new Error('no question received');
 }

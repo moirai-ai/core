@@ -33,7 +33,8 @@ import {
   type PendingPause,
   type RunControl,
 } from '../../src/scheduler/control.js';
-import { type ExecutionContext, type RunResult, Scheduler } from '../../src/scheduler/executor.js';
+import { type ExecutionContext, type RunResult } from '../../src/scheduler/context.js';
+import { Scheduler } from '../../src/scheduler/executor.js';
 
 const agentDefinition: AgentDefinition = AGENT_DEFINITION_SCHEMA.parse({
   id: 'claude',
@@ -221,7 +222,7 @@ class PausingControl implements RunControl {
   }
 
   /** Hand-rolled rather than an async generator, so a pause reaches the executor in one tick. */
-  pauses(): AsyncIterable<PendingPause> {
+  watchPauses(): AsyncIterable<PendingPause> {
     return {
       [Symbol.asyncIterator]: () => ({
         next: (): Promise<IteratorResult<PendingPause>> => {
@@ -423,7 +424,7 @@ describe('Scheduler.execute', () => {
     });
     const bridge: ClarifyBridge = {
       // eslint-disable-next-line @typescript-eslint/require-await
-      async *questions() {
+      async *watchQuestions() {
         yield {
           question: { nodeId: 'a', prompt: 'Which one?', allowFreeform: true },
           respond: (value: JsonValue) => deliver(value),

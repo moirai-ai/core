@@ -18,7 +18,7 @@ export async function* parseNdjson(
       const line = buffer.slice(0, newlineIndex).trim();
       buffer = buffer.slice(newlineIndex + 1);
 
-      if (line !== '') {
+      if (line) {
         const value: unknown = JSON.parse(line);
         yield value;
       }
@@ -30,7 +30,7 @@ export async function* parseNdjson(
   buffer += decoder.decode();
   const rest = buffer.trim();
 
-  if (rest !== '') {
+  if (rest) {
     const value: unknown = JSON.parse(rest);
     yield value;
   }

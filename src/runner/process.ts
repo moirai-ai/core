@@ -3,18 +3,6 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { MoiraiError } from '../error.js';
 import { parseNdjson } from './ndjson.js';
 
-/** Thrown when an adapter process exits with a non-zero code. */
-export class ProcessError extends MoiraiError {
-  readonly code: number | null;
-  readonly stderr: string;
-
-  constructor(message: string, code: number | null, stderr: string) {
-    super(message);
-    this.code = code;
-    this.stderr = stderr;
-  }
-}
-
 /** A process to spawn: the resolved binary, its arguments, extra env, and stdin. */
 export interface SpawnRequest {
   command: string;
@@ -23,11 +11,17 @@ export interface SpawnRequest {
   stdin?: string;
 }
 
+/** How a process ended: its exit code, or the signal that killed it. */
+export interface ProcessExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}
+
 /** A spawned process, abstracted so it can be faked in tests. */
 export interface SpawnedProcess {
   stdout: AsyncIterable<Uint8Array>;
   stderr: AsyncIterable<Uint8Array>;
-  wait(): Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  wait(): Promise<ProcessExit>;
   kill(): void;
 }
 
@@ -38,6 +32,18 @@ export type Spawner = (request: SpawnRequest) => SpawnedProcess;
 export interface RunProcessOptions {
   spawn?: Spawner;
   signal?: AbortSignal;
+}
+
+/** Thrown when an adapter process exits with a non-zero code. */
+export class ProcessError extends MoiraiError {
+  readonly code: number | null;
+  readonly stderr: string;
+
+  constructor(message: string, code: number | null, stderr: string) {
+    super(message);
+    this.code = code;
+    this.stderr = stderr;
+  }
 }
 
 /**
@@ -79,21 +85,21 @@ function nodeSpawner(request: SpawnRequest): SpawnedProcess {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
-  if (child.stdin === null || child.stdout === null || child.stderr === null) {
+  if (!child.stdin || !child.stdout || !child.stderr) {
     throw new ProcessError('Failed to open the process stdio pipes.', null, '');
   }
 
   const { stdin } = child;
 
-  if (request.stdin !== undefined) stdin.write(request.stdin);
+  if (request.stdin) stdin.write(request.stdin);
   stdin.end();
 
   return {
     stdout: child.stdout,
     stderr: child.stderr,
     wait: () =>
-      new Promise((resolve) => {
-        child.on('close', (code, signal) => resolve({ code, signal }));
+      new Promise<ProcessExit>((resolve) => {
+        child.once('close', (code, signal) => resolve({ code, signal }));
       }),
     kill: () => {
       child.kill();
