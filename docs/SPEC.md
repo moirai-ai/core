@@ -461,6 +461,11 @@ interface Run {
 }
 ```
 
+The package exports exactly this surface and nothing else: what a host needs to load a workspace,
+run a flow, follow what it reports, and plug in its own adapter or store. The scheduler's
+collaborators, run-state, the condition evaluator, templating, the file-layout helpers, and the
+shared utilities are internal, and change without a breaking release.
+
 Internal modules by subsystem: **workspace** (the `.moirai` layers, flows, and runs),
 **config** (schemas + env/vars resolution), **flows** (graph model and validation),
 **scheduler** (the graph walk in `executor`, beside the signal race, pause book, node invoker,

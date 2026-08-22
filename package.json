@@ -1,6 +1,6 @@
 {
   "name": "@moirai-ai/core",
-  "version": "1.0.0-canary.0",
+  "version": "1.0.0-canary.1",
   "description": "Moirai orchestrator engine — drives the Claude CLI across a graph of agent/script/router/user-input nodes.",
   "license": "MIT",
   "author": "Oleg Putseiko <oleg.putseiko@gmail.com> (https://github.com/oleg-putseiko)",
