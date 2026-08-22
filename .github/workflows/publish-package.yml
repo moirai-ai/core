@@ -12,6 +12,7 @@ jobs:
     name: Publish to npm registry
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       id-token: write
     needs: test
     steps:
